@@ -1,5 +1,7 @@
 {
   "scripts": {
+    "dev": "npm --prefix my-project run dev",
+    "build": "npm --prefix my-project run build",
     "phase1": "node phase1.js",
     "server": "node server.js"
   },
