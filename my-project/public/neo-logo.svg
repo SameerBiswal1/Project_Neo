@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100" role="img" aria-label="Neo">
+  <g fill="#f5f5f5">
+    <path d="M16 18h28l34 40V18h26v64h-28L42 42v40H16z" />
+    <path d="M112 18h76v18h-48v10h62v16h-62v20h48v18h-76z" />
+    <path fill-rule="evenodd" d="M240 16a34 34 0 1 0 0 68 34 34 0 1 0 0-68zm0 18a16 16 0 1 1 0 32 16 16 0 1 1 0-32z" />
+  </g>
+</svg>

@@ -76,6 +76,20 @@ const ICONS = {
     </>
   ),
   check: <path d="m20 6-11 11-5-5" />,
+  copy: (
+    <>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+    </>
+  ),
+  mic: (
+    <>
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10a7 7 0 0 0 14 0" />
+      <path d="M12 17v5" />
+      <path d="M8 22h8" />
+    </>
+  ),
   eye: (
     <>
       <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
@@ -107,13 +121,6 @@ function Icon({ name, className = 'h-4 w-4', filled = false }) {
   )
 }
 
-// Only actions the engine actually supports right now.
-const QUICK_TOOLS = [
-  { id: 'search', label: 'Search', icon: 'globe', empty: 'Search Google for ', append: 'search for ' },
-  { id: 'site', label: 'Open site', icon: 'window', empty: 'Open ', append: 'open ' },
-  { id: 'screenshot', label: 'Screenshot', icon: 'image', empty: 'Take a screenshot', append: 'take a screenshot' },
-]
-
 const MORE_TOOLS = [
   { id: 'click', label: 'Click on text', icon: 'pointer', empty: 'Click on ', append: 'click ' },
   { id: 'type', label: 'Type into field', icon: 'pencil', empty: 'Type "hello" into the search box', append: 'type ' },
@@ -144,6 +151,31 @@ function makeTitle(text) {
   return clean.length > 42 ? `${clean.slice(0, 42).trimEnd()}…` : clean
 }
 
+async function copyToClipboard(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // Fall back to the legacy copy command below.
+  }
+  try {
+    const field = document.createElement('textarea')
+    field.value = text
+    field.setAttribute('readonly', '')
+    field.style.position = 'fixed'
+    field.style.opacity = '0'
+    document.body.appendChild(field)
+    field.select()
+    const copied = document.execCommand('copy')
+    field.remove()
+    return copied
+  } catch {
+    return false
+  }
+}
+
 function patchMessage(chats, chatId, messageId, updater) {
   return chats.map((chat) => {
     if (chat.id !== chatId) return chat
@@ -155,12 +187,31 @@ function patchMessage(chats, chatId, messageId, updater) {
 }
 
 function MessageRow({ message }) {
+  const [copied, setCopied] = useState(false)
+
+  async function copyText() {
+    if (await copyToClipboard(message.text)) {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1600)
+    }
+  }
+
   if (message.role === 'user') {
     return (
-      <div className="flex justify-end">
+      <div className="flex flex-col items-end gap-1.5">
         <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-3xl bg-neutral-800 px-4 py-2.5 text-[15px] leading-6 text-neutral-100">
           {message.text}
         </div>
+        <button
+          type="button"
+          onClick={copyText}
+          aria-label="Copy command"
+          title="Copy command"
+          className="inline-flex items-center gap-1.5 px-1 text-[11px] text-neutral-500 transition hover:text-neutral-200"
+        >
+          <Icon name={copied ? 'check' : 'copy'} className="h-3.5 w-3.5" />
+          {copied ? 'Copied' : 'Copy'}
+        </button>
       </div>
     )
   }
@@ -261,9 +312,24 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [editingId, setEditingId] = useState(null)
   const [draftTitle, setDraftTitle] = useState('')
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('neo.sidebar.width'))
+      if (Number.isFinite(saved) && saved >= 240 && saved <= 480) return saved
+    } catch {
+      // Storage unavailable.
+    }
+    return 288
+  })
+  const [resizing, setResizing] = useState(false)
+  const [listening, setListening] = useState(false)
+  const [voiceNotice, setVoiceNotice] = useState('')
   const inputRef = useRef(null)
   const endRef = useRef(null)
   const progressSigRef = useRef('')
+  const resizeStartRef = useRef({ x: 0, width: 288 })
+  const recognitionRef = useRef(null)
+  const voiceBaseRef = useRef('')
 
   // Persist chat history in this browser.
   useEffect(() => {
@@ -273,6 +339,16 @@ export default function App() {
       // Storage unavailable or full.
     }
   }, [chats])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('neo.sidebar.width', String(sidebarWidth))
+    } catch {
+      // Storage unavailable.
+    }
+  }, [sidebarWidth])
+
+  useEffect(() => () => recognitionRef.current?.abort(), [])
 
   // While a run is active, follow the live steps reported by the server.
   useEffect(() => {
@@ -460,6 +536,79 @@ export default function App() {
     }, 0)
   }
 
+  function startResize(event) {
+    event.preventDefault()
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Some browsers/tests don't allow pointer capture; drag still works.
+    }
+    resizeStartRef.current = { x: event.clientX, width: sidebarWidth }
+    setResizing(true)
+  }
+
+  function moveResize(event) {
+    if (!resizing) return
+    const { x, width } = resizeStartRef.current
+    setSidebarWidth(Math.min(480, Math.max(240, width + event.clientX - x)))
+  }
+
+  function endResize() {
+    setResizing(false)
+  }
+
+  // Experimental: Web Speech API dictation. The text stays editable until send.
+  function toggleVoice() {
+    if (listening) {
+      recognitionRef.current?.stop()
+      return
+    }
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SpeechRecognition) {
+      setVoiceNotice('Voice input is not supported in this browser. Chrome is recommended.')
+      return
+    }
+
+    const recognition = new SpeechRecognition()
+    recognition.lang = navigator.language || 'en-US'
+    recognition.interimResults = true
+    recognition.continuous = false
+    voiceBaseRef.current = input.trim()
+
+    recognition.onresult = (event) => {
+      let transcript = ''
+      for (let i = 0; i < event.results.length; i += 1) {
+        transcript += event.results[i][0].transcript
+      }
+      transcript = transcript.trim()
+      const base = voiceBaseRef.current
+      const joiner = base && !/[,.!?;]$/.test(base) ? ', ' : ' '
+      setInput(base ? `${base}${joiner}${transcript}` : transcript)
+    }
+    recognition.onerror = (event) => {
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        setVoiceNotice('Microphone access was denied. Allow it in your browser to use voice commands.')
+      } else if (event.error === 'no-speech') {
+        setVoiceNotice('No speech detected. Try again.')
+      } else {
+        setVoiceNotice(`Voice input error: ${event.error}`)
+      }
+    }
+    recognition.onend = () => {
+      setListening(false)
+      recognitionRef.current = null
+    }
+
+    recognitionRef.current = recognition
+    setVoiceNotice('')
+    try {
+      recognition.start()
+      setListening(true)
+    } catch {
+      setVoiceNotice('Voice input could not start. Try again.')
+    }
+  }
+
   const composer = (
     <div className="rounded-[28px] border border-neutral-800 bg-[#1b1b1b] px-5 pb-3.5 pt-4 shadow-[0_12px_40px_rgba(0,0,0,0.45)]">
       <textarea
@@ -479,20 +628,7 @@ export default function App() {
       />
 
       <div className="mt-3 flex items-center justify-between gap-3">
-        <div className="relative flex flex-wrap items-center gap-1">
-          {QUICK_TOOLS.map((tool) => (
-            <button
-              key={tool.id}
-              type="button"
-              onClick={() => addTool(tool)}
-              disabled={Boolean(activeRun)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-neutral-300 transition hover:bg-neutral-800 hover:text-white disabled:opacity-40"
-            >
-              <Icon name={tool.icon} className="h-4 w-4" />
-              {tool.label}
-            </button>
-          ))}
-
+        <div className="relative flex items-center gap-1">
           <button
             type="button"
             onClick={() => setMenuOpen((open) => !open)}
@@ -501,6 +637,22 @@ export default function App() {
             className="inline-flex items-center rounded-lg px-2 py-1.5 text-neutral-300 transition hover:bg-neutral-800 hover:text-white disabled:opacity-40"
           >
             <Icon name="dots" className="h-5 w-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleVoice}
+            disabled={Boolean(activeRun)}
+            aria-label={listening ? 'Stop voice input' : 'Voice command (experimental)'}
+            title="Voice command (experimental)"
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] transition disabled:opacity-40 ${
+              listening
+                ? 'bg-white text-black'
+                : 'text-neutral-300 hover:bg-neutral-800 hover:text-white'
+            }`}
+          >
+            <Icon name="mic" className={`h-4 w-4 ${listening ? 'animate-pulse' : ''}`} />
+            {listening && <span>Listening…</span>}
           </button>
 
           {menuOpen && (
@@ -540,29 +692,39 @@ export default function App() {
           </button>
         </div>
       </div>
+
+      {voiceNotice && <p className="mt-2 px-1 text-[12px] text-neutral-500">{voiceNotice}</p>}
     </div>
   )
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#141414] text-neutral-100">
-      <aside className="flex w-72 shrink-0 flex-col bg-[#0a0a0a] p-3">
-        <div className="flex items-center gap-2.5 px-2 pb-3 pt-1.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-xs font-bold text-black">
-            N
+    <div className={`flex h-screen overflow-hidden bg-[#141414] text-neutral-100 ${resizing ? 'select-none' : ''}`}>
+      <aside
+        className="relative flex shrink-0 flex-col border-r border-neutral-900 bg-[#0a0a0a] p-3"
+        style={{ width: sidebarWidth }}
+      >
+        <div className="border-b border-neutral-800/70 px-1 pb-3 pt-1">
+          <div className="flex h-9 items-center px-1">
+            <img src="/neo-logo.svg" alt="Neo" className="h-9 w-auto max-w-[80%] object-contain object-left" />
           </div>
-          <span className="text-[15px] font-semibold tracking-tight">Neo</span>
+          <button
+            type="button"
+            onClick={startNewChat}
+            className="mt-3 flex w-full items-center gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/60 px-3 py-2 text-sm text-neutral-200 transition hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
+          >
+            <Icon name="edit" className="h-4 w-4" />
+            New chat
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={startNewChat}
-          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm text-neutral-300 transition hover:bg-neutral-900 hover:text-white"
-        >
-          <Icon name="edit" className="h-4 w-4" />
-          New chat
-        </button>
+        <div className="flex items-center justify-between px-2.5 pb-2 pt-4 text-[10px] font-medium uppercase tracking-[0.16em] text-neutral-600">
+          <span>Chats</span>
+          <span className="rounded-full bg-neutral-900 px-1.5 py-0.5 text-[10px] tracking-normal text-neutral-500">
+            {orderedChats.length}
+          </span>
+        </div>
 
-        <div className="mt-4 flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto pr-1">
           {orderedChats.length === 0 ? (
             <p className="px-2.5 py-2 text-xs text-neutral-600">No chats yet.</p>
           ) : (
@@ -639,7 +801,23 @@ export default function App() {
           )}
         </div>
 
-        <p className="px-2.5 pb-1 pt-3 text-[11px] text-neutral-600">Chat history is saved in this browser.</p>
+        <p className="border-t border-neutral-900 px-2.5 pb-1 pt-3 text-[11px] text-neutral-600">
+          Chat history is saved in this browser.
+        </p>
+
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize chat history"
+          title="Drag to resize"
+          onPointerDown={startResize}
+          onPointerMove={moveResize}
+          onPointerUp={endResize}
+          onLostPointerCapture={endResize}
+          className={`absolute right-0 top-0 z-20 h-full w-2 -translate-x-1/2 cursor-col-resize transition ${
+            resizing ? 'bg-neutral-600' : 'bg-transparent hover:bg-neutral-700/60'
+          }`}
+        />
       </aside>
 
       <main className="flex min-w-0 flex-1 flex-col bg-[#141414]">

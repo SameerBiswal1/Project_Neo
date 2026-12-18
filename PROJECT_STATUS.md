@@ -119,14 +119,20 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
   - `npm run build` succeeds (dist rebuilt with Phase 2 UI; `my-project/dist` is gitignored).
   - `npm run phase1` passed after the refactor (MERN Stack Explained result opened, screenshot saved, Chrome closed). A minimal controller fix was required: `clickElement` and `openSearchResult` now call `locator.click({ noWaitAfter: true })` so links that open a new tab don't hang Playwright's navigation wait.
 
+### UI refinements (latest session)
+- Sidebar is resizable by dragging its right edge (240–480 px, persisted as `neo.sidebar.width`), has subtle monochrome scrollbars, and separates the logo/New chat header from chat history with a border plus a "CHATS" section label and count.
+- The NEO wordmark is rendered from `my-project/public/neo-logo.svg` in the sidebar logo area; the old "N" badge/text placeholder was removed.
+- Command bar simplified: the Search / Open site / Screenshot chips were removed. Only the More actions menu, the experimental voice button, and the send button remain.
+- Experimental voice-to-command button uses the browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`), appends recognized speech to the existing draft, and reports unsupported/denied/no-speech states. Chrome/localhost recommended.
+- User commands now have a Copy button underneath (clipboard API with a legacy `execCommand` fallback), with transient "Copied" feedback.
+
 ---
 
 ## 4. Features currently in progress
 
-- **Phase 2 wrap-up only** (code complete, tests passed):
-  - Phase 2 file changes are **uncommitted/untracked** in the working tree (see section 7).
-  - The interrupted `npm run phase1` regression has been re-run and now passes (see section 7).
-- No partially written code or known broken feature in the Phase 2 implementation.
+- Phase 2 was committed and pushed as `0f9ef45`; the interrupted `npm run phase1` regression passed before that commit.
+- The latest UI refinements above are applied and committed with the updated status document.
+- No partially written code or known broken feature.
 
 ---
 
@@ -153,7 +159,8 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 | `phase1.js` | Legacy Phase 1 milestone script (`npm run phase1`): runs a fixed command (`Open Google, search for "MERN stack", open the first result, take a screenshot, close Chrome`) standalone. |
 | `phase2.js` | Phase 2 milestone/demo script (`npm run phase2`): exercises all 8 controller actions in visible Chrome on Wikipedia; always closes the browser at the end. |
 | `scripts/dev.js` | One-command dev runner (`npm run dev`): starts backend with `NEO_APP_URL=http://localhost:5173/` and Vite (or reuses existing Vite on 5173); signal handling/clean shutdown. |
-| `my-project/src/App.jsx` | Full React chat UI: sidebar/history, composer, tool chips/menu, step checklist, screenshot card, result chip, Page content card, `/api/run` + `/api/status` integration, localStorage persistence. |
+| `my-project/src/App.jsx` | Full React chat UI: resizable history sidebar with scrollbar and divided header, composer/menu, experimental voice input, copy-under-command, step checklist, screenshot card, result chip, Page content card, `/api/run` + `/api/status` integration, localStorage persistence. |
+| `my-project/public/neo-logo.svg` | NEO wordmark used in the sidebar logo area (monochrome, scales cleanly). |
 | `my-project/src/main.jsx`, `index.html`, `src/index.css`, `vite.config.js` | React entry/title (`Neo — Task Automation`), Tailwind import, Vite config with Tailwind plugin and `/api` + `/screenshots` proxy to port 3001. |
 | `my-project/src/App.css`, `src/assets/*`, `public/*` | Scaffold assets/styles (largely unused by current UI). |
 | `package.json` (root) | Backend deps + scripts: `dev`, `dev:web`, `build`, `phase1`, `phase2`, `server`. |
@@ -183,12 +190,10 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 
 ## 7. Bugs and unresolved errors
 
-**Current repo / environment state (verified just before writing this file):**
-- **No processes running:** ports 3001 and 5173 are not listening, no `node` processes for the project, no automation Chrome processes with the Neo profile, `screenshots/` empty.
-- **Uncommitted Phase 2 work** (`git status --short`):
-  - Modified: `automation.js`, `server.js`, `package.json`, `my-project/src/App.jsx`
-  - Untracked: `controller.js`, `phase2.js`
-  - Local `main` is at `0685439` (same as `origin/main`, already pushed). Phase 2 changes must be committed and pushed.
+**Current repo / environment state (after this session):**
+- `npm run dev` is running: backend on 3001, Vite on 5173, automation Chrome open on the Neo tab. A separate non-automation Chrome window may also be open; it is untouched.
+- Phase 2 was committed/pushed as `0f9ef45`; the UI refinements and this status update are committed together. `git status` is clean.
+- `screenshots/` is empty (test screenshots removed).
 - **Regression resolved:** The earlier `npm run phase1` run was interrupted, then a retry exposed a real hang: Google result links that open a new tab made `locator.click()` wait for a navigation that never settles on the original page. Fixed in `controller.js` by clicking with `{ noWaitAfter: true }` in both `clickElement` and `openSearchResult` (new tabs are already detected via `context.pages()`). `npm run phase1` now passes end-to-end and its test screenshot was removed.
 - **Documentation note:** there is no `AGENTS.md` in the repo or checked parent/home locations. The only `README.md` is `my-project/README.md` (untouched Vite template text); this file is the authoritative project status.
 
@@ -200,7 +205,8 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 - **Parser limits:** rule-based, only the phrasings listed above; unquoted type text containing ` in ` / ` to ` / ` on ` can split ambiguously (use quotes). Unknown text falls back to Google search.
 - **Read extraction:** truncates at 6000 chars; nav/forms/headers/footers removed; if cleaned text is < 120 chars it falls back to raw visible text; heading list may include generic headings first (e.g. "Contents" on Wikipedia). Some sites rendering content only in JS frames/canvas may yield little text.
 - **Screenshots accumulate** in `screenshots/` when requested (directory is gitignored; test screenshots were removed).
-- **Chat history** is per Chrome profile in `localStorage` (`neo.chats.v1`); clearing browser data clears chats. No database.
+- **Chat history** is per Chrome profile in `localStorage` (`neo.chats.v1`); the sidebar width is stored in `neo.sidebar.width`. Clearing browser data clears both. No database.
+- **Voice input is experimental:** requires a browser with the Web Speech API (Chrome recommended), localhost/HTTPS, and microphone permission; speech is inserted into the draft for review, not sent automatically.
 - **Single run at a time:** `/api/run` returns 409 while another command is running.
 - Git reports LF→CRLF conversion warnings on Windows (cosmetic; not an error).
 
@@ -209,6 +215,7 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 ## 8. Database structure and API endpoints
 
 **Database:** None currently. `mongoose` is present in `package.json` but no schema/model/connection code exists. Persistent state is:
+- Sidebar width: `localStorage['neo.sidebar.width']` — pixel width as a string, clamped to 240–480.
 - Browser chat history: `localStorage['neo.chats.v1']` — JSON array of chats:
   ```js
   {
