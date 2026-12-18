@@ -49,6 +49,7 @@ app.post('/api/run', async (req, res) => {
       url: result.url,
       steps: result.steps,
       screenshot: result.screenshotFile ? `/screenshots/${result.screenshotFile}` : null,
+      content: result.content || '',
     });
   } catch (error) {
     res.status(500).json({ ok: false, error: error.message });

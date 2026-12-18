@@ -76,6 +76,18 @@ const ICONS = {
     </>
   ),
   check: <path d="m20 6-11 11-5-5" />,
+  eye: (
+    <>
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  arrowLeft: (
+    <>
+      <path d="M19 12H5" />
+      <path d="m12 19-7-7 7-7" />
+    </>
+  ),
 }
 
 function Icon({ name, className = 'h-4 w-4', filled = false }) {
@@ -104,6 +116,9 @@ const QUICK_TOOLS = [
 
 const MORE_TOOLS = [
   { id: 'click', label: 'Click on text', icon: 'pointer', empty: 'Click on ', append: 'click ' },
+  { id: 'type', label: 'Type into field', icon: 'pencil', empty: 'Type "hello" into the search box', append: 'type ' },
+  { id: 'read', label: 'Read page', icon: 'eye', empty: 'Read the page', append: 'read the page' },
+  { id: 'back', label: 'Go back', icon: 'arrowLeft', empty: 'Go back', append: 'go back' },
   { id: 'scroll', label: 'Scroll down', icon: 'scroll', empty: 'Scroll down', append: 'scroll down' },
   { id: 'wait', label: 'Wait 2 seconds', icon: 'clock', empty: 'Wait 2 seconds', append: 'wait 2 seconds' },
   { id: 'close', label: 'Close task tab', icon: 'x', empty: 'Close tab', append: 'close tab' },
@@ -219,6 +234,15 @@ function MessageRow({ message }) {
           </a>
         )}
 
+        {message.content && (
+          <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 px-3.5 py-2.5">
+            <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Page content</p>
+            <p className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-neutral-300">
+              {message.content}
+            </p>
+          </div>
+        )}
+
         {message.error && (
           <p className="rounded-xl border border-neutral-800 bg-neutral-900/60 px-3.5 py-2.5 text-[13px] text-neutral-300">
             {message.error}
@@ -320,6 +344,7 @@ export default function App() {
       title: '',
       url: '',
       screenshot: null,
+      content: '',
       createdAt: now,
     }
 
@@ -364,6 +389,7 @@ export default function App() {
           title: data.title || '',
           url: data.url || '',
           screenshot: data.screenshot || null,
+          content: data.content || '',
         }))
       )
     } catch (error) {
