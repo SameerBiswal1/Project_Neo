@@ -5,6 +5,7 @@
     "build": "npm --prefix my-project run build",
     "phase1": "node phase1.js",
     "phase2": "node phase2.js",
+    "phase3": "node phase3.js",
     "server": "node server.js"
   },
   "dependencies": {

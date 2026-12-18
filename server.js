@@ -1,10 +1,11 @@
-// Tiny local server that runs plain-English browser commands for the UI.
+// Tiny local server that runs plain-English or AI-planned browser commands for the UI.
 // Run: node server.js  ->  http://localhost:3001
 const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
-const { runCommand, openApp, closeBrowser } = require('./automation');
+const { runCommand, runAICommand, openApp, closeBrowser, StopError } = require('./automation');
+const ai = require('./ai');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -12,14 +13,23 @@ const APP_URL = process.env.NEO_APP_URL || `http://localhost:${PORT}`;
 const DIST_DIR = path.join(__dirname, 'my-project', 'dist');
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '64kb' }));
 
 let running = false;
 let steps = [];
 let currentIndex = -1;
+let mode = 'rules';
+let stopRequested = false;
 
 app.get('/api/status', (req, res) => {
-  res.json({ running, steps, currentIndex });
+  res.json({
+    running,
+    steps,
+    currentIndex,
+    mode,
+    stopRequested,
+    ai: { provider: ai.getConfig().provider, model: ai.getConfig().model },
+  });
 });
 
 app.post('/api/run', async (req, res) => {
@@ -31,18 +41,28 @@ app.post('/api/run', async (req, res) => {
     return res.status(409).json({ ok: false, error: 'A command is already running.' });
   }
 
+  const requestedMode = req.body?.mode === 'ai' ? 'ai' : 'rules';
   running = true;
   steps = [];
   currentIndex = -1;
+  mode = requestedMode;
+  stopRequested = false;
+  const shouldStop = () => stopRequested;
+  const onStep = (label, index) => {
+    steps[index] = label;
+    currentIndex = index;
+  };
 
   try {
-    const result = await runCommand(command, {
-      appUrl: APP_URL,
-      onStep: (label, index) => {
-        steps[index] = label;
-        currentIndex = index;
-      },
-    });
+    const result = requestedMode === 'ai'
+      ? await runAICommand(command, {
+          appUrl: APP_URL,
+          onStep,
+          shouldStop,
+          onPlan: (labels) => { steps = labels; },
+        })
+      : await runCommand(command, { appUrl: APP_URL, onStep, shouldStop });
+
     res.json({
       ok: true,
       title: result.title,
@@ -50,12 +70,48 @@ app.post('/api/run', async (req, res) => {
       steps: result.steps,
       screenshot: result.screenshotFile ? `/screenshots/${result.screenshotFile}` : null,
       content: result.content || '',
+      answer: result.answer || '',
+      links: result.links || [],
+      plan: result.plan || null,
+      mode: requestedMode,
     });
   } catch (error) {
-    res.status(500).json({ ok: false, error: error.message });
+    if (error instanceof StopError || stopRequested) {
+      return res.json({ ok: false, error: 'Stopped by user.', stopped: true, steps, mode });
+    }
+    res.status(500).json({ ok: false, error: error.message, mode });
   } finally {
     running = false;
     currentIndex = -1;
+    stopRequested = false;
+  }
+});
+
+// Stop mechanism: cooperative checks between actions and during AI requests.
+app.post('/api/stop', (req, res) => {
+  if (!running) return res.json({ ok: false, error: 'Nothing is running.' });
+  stopRequested = true;
+  res.json({ ok: true, stopped: true });
+});
+
+// AI settings: first provider is a local Ollama server (qwen2.5:7b by default).
+app.get('/api/ai/config', (req, res) => {
+  res.json(ai.getConfig());
+});
+
+app.post('/api/ai/config', (req, res) => {
+  try {
+    res.json(ai.saveConfig(req.body || {}));
+  } catch (error) {
+    res.status(400).json({ ok: false, error: error.message });
+  }
+});
+
+app.post('/api/ai/test', async (req, res) => {
+  try {
+    res.json(await ai.testConnection());
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message });
   }
 });
 

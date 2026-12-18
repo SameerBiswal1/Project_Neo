@@ -97,6 +97,13 @@ const ICONS = {
       <circle cx="19" cy="5" r="1" fill="currentColor" stroke="none" />
     </>
   ),
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 2.5v2.6m0 13.8v2.6M4.4 4.4l1.9 1.9m11.4 11.4 1.9 1.9M2.5 12h2.6m13.8 0h2.6M4.4 19.6l1.9-1.9M17.7 6.3l1.9-1.9" />
+    </>
+  ),
+  stop: <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none" />,
   eye: (
     <>
       <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
@@ -301,6 +308,29 @@ function MessageRow({ message }) {
           </div>
         )}
 
+        {message.answer && (
+          <div className="rounded-2xl border border-neutral-800 bg-neutral-900/40 px-4 py-3">
+            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Result</p>
+            <p className="whitespace-pre-wrap break-words text-[14px] leading-6 text-neutral-200">{message.answer}</p>
+            {message.links?.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {message.links.map((link, index) => (
+                  <a
+                    key={`${link.href}-${index}`}
+                    href={link.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-neutral-800 px-3 py-1.5 text-xs text-neutral-400 transition hover:border-neutral-600 hover:text-neutral-200"
+                  >
+                    <Icon name="globe" className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{link.text || link.href}</span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {message.error && (
           <p className="rounded-xl border border-neutral-800 bg-neutral-900/60 px-3.5 py-2.5 text-[13px] text-neutral-300">
             {message.error}
@@ -331,6 +361,19 @@ export default function App() {
   const [resizing, setResizing] = useState(false)
   const [listening, setListening] = useState(false)
   const [voiceNotice, setVoiceNotice] = useState('')
+  const [mode, setMode] = useState(() => {
+    try {
+      return localStorage.getItem('neo.mode') === 'ai' ? 'ai' : 'rules'
+    } catch {
+      return 'rules'
+    }
+  })
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [aiConfig, setAiConfig] = useState({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b' })
+  const [aiDraft, setAiDraft] = useState({ baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b' })
+  const [aiTest, setAiTest] = useState('')
+  const [testing, setTesting] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const inputRef = useRef(null)
   const endRef = useRef(null)
   const progressSigRef = useRef('')
@@ -354,6 +397,32 @@ export default function App() {
       // Storage unavailable.
     }
   }, [sidebarWidth])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('neo.mode', mode)
+    } catch {
+      // Storage unavailable.
+    }
+  }, [mode])
+
+  useEffect(() => {
+    ;(async () => {
+      try {
+        const config = await (await fetch('/api/ai/config')).json()
+        if (config.baseUrl) {
+          setAiConfig(config)
+          setAiDraft({ baseUrl: config.baseUrl, model: config.model })
+        }
+      } catch {
+        // The server may not be running yet.
+      }
+    })()
+  }, [])
+
+  useEffect(() => {
+    if (!activeRun) setStopping(false)
+  }, [activeRun])
 
   useEffect(() => () => recognitionRef.current?.abort(), [])
 
@@ -428,6 +497,9 @@ export default function App() {
       url: '',
       screenshot: null,
       content: '',
+      answer: '',
+      links: [],
+      mode,
       createdAt: now,
     }
 
@@ -451,7 +523,7 @@ export default function App() {
       const res = await fetch('/api/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: text }),
+        body: JSON.stringify({ command: text, mode }),
       })
       let data
       try {
@@ -473,6 +545,9 @@ export default function App() {
           url: data.url || '',
           screenshot: data.screenshot || null,
           content: data.content || '',
+          answer: data.answer || '',
+          links: data.links || [],
+          mode: data.mode || mode,
         }))
       )
     } catch (error) {
@@ -562,6 +637,56 @@ export default function App() {
 
   function endResize() {
     setResizing(false)
+  }
+
+  function toggleMode() {
+    if (activeRun) return
+    setMode((current) => (current === 'ai' ? 'rules' : 'ai'))
+    setMenuOpen(false)
+    setSettingsOpen(false)
+  }
+
+  async function saveAiSettings() {
+    try {
+      const config = await (await fetch('/api/ai/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(aiDraft),
+      })).json()
+      if (config.baseUrl) {
+        setAiConfig(config)
+        setAiDraft({ baseUrl: config.baseUrl, model: config.model })
+        setAiTest('Saved.')
+      } else {
+        setAiTest(config.error || 'Could not save settings.')
+      }
+    } catch {
+      setAiTest('Could not reach the Neo server.')
+    }
+  }
+
+  async function testAi() {
+    setTesting(true)
+    setAiTest('Connecting…')
+    try {
+      const result = await (await fetch('/api/ai/test', { method: 'POST' })).json()
+      setAiTest(result.ok
+        ? `Connected. Models: ${(result.models || []).slice(0, 6).join(', ') || 'none found'}`
+        : `Error: ${result.error || 'Could not connect.'}`)
+    } catch {
+      setAiTest('Could not reach the Neo server.')
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  async function stopRun() {
+    setStopping(true)
+    try {
+      await fetch('/api/stop', { method: 'POST' })
+    } catch {
+      // The run will finish on its own if the server is unreachable.
+    }
   }
 
   // Experimental: Web Speech API dictation. The text stays editable until send.
@@ -662,6 +787,33 @@ export default function App() {
             {listening && <span>Listening…</span>}
           </button>
 
+          <button
+            type="button"
+            onClick={toggleMode}
+            disabled={Boolean(activeRun)}
+            aria-label={mode === 'ai' ? 'AI planner on, switch to rules' : 'Turn on AI planner'}
+            title={`Mode: ${mode === 'ai' ? `AI (${aiConfig.model})` : 'Rules'}`}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] transition disabled:opacity-40 ${
+              mode === 'ai'
+                ? 'bg-white text-black'
+                : 'text-neutral-300 hover:bg-neutral-800 hover:text-white'
+            }`}
+          >
+            <Icon name="sparkle" className="h-4 w-4" />
+            <span>AI</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((open) => !open)}
+            disabled={Boolean(activeRun)}
+            aria-label="AI settings"
+            title="AI settings"
+            className="inline-flex items-center rounded-lg px-2 py-1.5 text-neutral-300 transition hover:bg-neutral-800 hover:text-white disabled:opacity-40"
+          >
+            <Icon name="settings" className="h-4 w-4" />
+          </button>
+
           {menuOpen && (
             <>
               <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
@@ -680,27 +832,87 @@ export default function App() {
               </div>
             </>
           )}
+
+          {settingsOpen && (
+            <>
+              <div className="fixed inset-0 z-10" onClick={() => setSettingsOpen(false)} />
+              <div className="absolute bottom-full left-0 z-20 mb-2 w-80 rounded-xl border border-neutral-800 bg-[#1b1b1b] p-3 shadow-2xl shadow-black/60">
+                <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-neutral-500">
+                  Local AI · Ollama
+                </p>
+                <label className="mb-2 block text-[12px] text-neutral-400">
+                  Base URL
+                  <input
+                    value={aiDraft.baseUrl}
+                    onChange={(event) => setAiDraft((draft) => ({ ...draft, baseUrl: event.target.value }))}
+                    spellCheck={false}
+                    className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none focus:border-neutral-600"
+                  />
+                </label>
+                <label className="block text-[12px] text-neutral-400">
+                  Model
+                  <input
+                    value={aiDraft.model}
+                    onChange={(event) => setAiDraft((draft) => ({ ...draft, model: event.target.value }))}
+                    spellCheck={false}
+                    className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none focus:border-neutral-600"
+                  />
+                </label>
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={saveAiSettings}
+                    className="rounded-lg bg-white px-3 py-1.5 text-[12px] font-medium text-black transition hover:bg-neutral-200"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={testAi}
+                    disabled={testing}
+                    className="rounded-lg border border-neutral-800 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-600 hover:text-white disabled:opacity-50"
+                  >
+                    {testing ? 'Testing…' : 'Test connection'}
+                  </button>
+                </div>
+                {aiTest && <p className="mt-2 break-words text-[12px] leading-5 text-neutral-500">{aiTest}</p>}
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-3">
           <span className="h-8 w-px bg-neutral-700" aria-hidden="true" />
-          <button
-            type="button"
-            onClick={send}
-            disabled={!input.trim() || Boolean(activeRun)}
-            aria-label="Send command"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-black transition hover:bg-neutral-200 disabled:cursor-not-allowed disabled:bg-neutral-700 disabled:text-neutral-400"
-          >
-            {activeRun ? (
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-neutral-500 border-t-neutral-200" />
-            ) : (
+          {activeRun ? (
+            <button
+              type="button"
+              onClick={stopRun}
+              disabled={stopping}
+              aria-label="Stop command"
+              title="Stop command"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-700 text-white transition hover:bg-neutral-600 disabled:opacity-50"
+            >
+              <Icon name="stop" className="h-4 w-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={send}
+              disabled={!input.trim()}
+              aria-label="Send command"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-black transition hover:bg-neutral-200 disabled:cursor-not-allowed disabled:bg-neutral-700 disabled:text-neutral-400"
+            >
               <Icon name="arrowUp" className="h-5 w-5" />
-            )}
-          </button>
+            </button>
+          )}
         </div>
       </div>
 
-      {voiceNotice && <p className="mt-2 px-1 text-[12px] text-neutral-500">{voiceNotice}</p>}
+      {(voiceNotice || (mode === 'ai' && !activeRun)) && (
+        <p className="mt-2 px-1 text-[12px] text-neutral-500">
+          {voiceNotice || `AI planner: ${aiConfig.model}. The model proposes actions; Neo validates and runs them.`}
+        </p>
+      )}
     </div>
   )
 

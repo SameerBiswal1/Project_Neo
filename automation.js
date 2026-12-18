@@ -26,9 +26,12 @@ const {
   readPageContent,
   goBackPage,
   waitFor,
+  getPageLinks,
   SCREENSHOTS_DIR,
   IN_USE,
 } = require('./controller');
+const ai = require('./ai');
+const { validatePlan, describeAIAction } = require('./aiPlan');
 
 const ORDINALS = {
   first: 1, '1st': 1, top: 1,
@@ -314,16 +317,122 @@ function describeAction(action) {
   }
 }
 
-// Runs a plain-English command in a task tab beside the Neo app tab.
-// onStep(label, index, total) is called as each step starts.
-// Without appUrl (standalone CLI run) the command just uses Chrome's first tab.
-async function runCommand(command, { onStep = () => {}, appUrl = null } = {}) {
-  const actions = parseCommand(command);
-  if (actions.length === 0) {
-    throw new Error('Nothing to do. Try a command like "Open google.com".');
+class StopError extends Error {
+  constructor(message = 'Stopped by user.') {
+    super(message);
+    this.name = 'StopError';
   }
+}
 
-  const steps = actions.map(describeAction);
+// Actions that are safe to retry after a timeout. Clicking twice or taking a
+// second screenshot would duplicate a visible effect, so those are not retried.
+const RETRYABLE = new Set(['navigate', 'search', 'type', 'read', 'back', 'scroll', 'wait']);
+
+async function withTimeout(fn, ms) {
+  if (!ms || ms <= 0) return fn();
+  let timer;
+  let timedOut = false;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(fn),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          reject(new Error(`Action timed out after ${Math.round(ms / 1000)}s.`));
+        }, ms);
+      }),
+    ]);
+  } catch (error) {
+    if (timedOut) error.code = 'ACTION_TIMEOUT';
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runGuarded(fn, { timeoutMs = 0, retries = 0, shouldStop = () => false }) {
+  let lastError;
+  const attempts = retries + 1;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (shouldStop()) throw new StopError();
+    try {
+      return await withTimeout(fn, timeoutMs);
+    } catch (error) {
+      if (shouldStop()) throw new StopError();
+      lastError = error;
+      if (attempt < attempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+    }
+  }
+  throw lastError;
+}
+
+async function dispatchAction(action, state) {
+  switch (action.type) {
+    case 'goto':
+    case 'navigate':
+      await openWebsite(action.target);
+      break;
+    case 'search':
+      await searchWeb(action.query, action.site);
+      break;
+    case 'openResult':
+      await openSearchResult(action.index);
+      break;
+    case 'click':
+      await clickElement(action.text || action.target);
+      break;
+    case 'type':
+      await enterText(action.text, action.target);
+      break;
+    case 'press':
+      await pressKey(action.key);
+      break;
+    case 'back':
+      await goBackPage();
+      break;
+    case 'read':
+      state.readResult = await readPageContent();
+      break;
+    case 'wait': {
+      // Check the stop flag during long waits instead of only between actions.
+      const total = Math.max(0, Number(action.ms) || 0);
+      for (let waited = 0; waited < total; waited += 250) {
+        if (state.shouldStop && state.shouldStop()) throw new StopError();
+        await waitFor(Math.min(250, total - waited));
+      }
+      break;
+    }
+    case 'scroll':
+      await scrollPage(action.direction);
+      break;
+    case 'screenshot':
+      state.shotFile = await takeScreenshot();
+      break;
+    case 'close':
+      state.lastInfo = await getPageInfo();
+      await closeTaskTab();
+      return true;
+    default:
+      break;
+  }
+  state.lastInfo = await getPageInfo();
+  return false;
+}
+
+// Shared executor for the rule-based parser and the validated AI plan.
+// onStep(label, index, total) is called as each action starts.
+// Without appUrl (standalone CLI run) commands use Chrome's first tab.
+async function runActions(actions, {
+  onStep = () => {},
+  appUrl = null,
+  shouldStop = () => false,
+  actionTimeoutMs = 0,
+  retries = 0,
+  describe = describeAction,
+} = {}) {
+  const steps = actions.map(describe);
 
   try {
     await getBrowser(appUrl);
@@ -335,75 +444,103 @@ async function runCommand(command, { onStep = () => {}, appUrl = null } = {}) {
   }
 
   await ensureTaskPage();
-
-  let shotFile = null;
-  let readResult = null;
-  let lastInfo = await getPageInfo();
+  const state = {
+    shotFile: null,
+    readResult: null,
+    lastInfo: await getPageInfo(),
+    shouldStop,
+  };
 
   for (let i = 0; i < actions.length; i++) {
+    if (shouldStop()) throw new StopError();
     const action = actions[i];
     onStep(steps[i], i, steps.length);
 
-    switch (action.type) {
-      case 'goto':
-        await openWebsite(action.target);
-        break;
-      case 'search':
-        await searchWeb(action.query, action.site);
-        break;
-      case 'openResult':
-        await openSearchResult(action.index);
-        break;
-      case 'click':
-        await clickElement(action.text);
-        break;
-      case 'type':
-        await enterText(action.text, action.target);
-        break;
-      case 'press':
-        await pressKey(action.key);
-        break;
-      case 'back':
-        await goBackPage();
-        break;
-      case 'read':
-        readResult = await readPageContent();
-        break;
-      case 'wait':
-        await waitFor(action.ms);
-        break;
-      case 'scroll':
-        await scrollPage(action.direction);
-        break;
-      case 'screenshot':
-        shotFile = await takeScreenshot();
-        break;
-      case 'close':
-        lastInfo = await getPageInfo();
-        await closeTaskTab();
-        continue;
-      default:
-        break;
-    }
+    const attemptRetries = RETRYABLE.has(action.type) ? retries : 0;
+    await runGuarded(() => dispatchAction(action, state), {
+      timeoutMs: actionTimeoutMs,
+      retries: attemptRetries,
+      shouldStop,
+    });
 
-    lastInfo = await getPageInfo();
+    if (shouldStop()) throw new StopError();
   }
 
   // Focus stays on the task tab when the command finishes (do not switch back to Neo).
   return {
-    ...lastInfo,
+    ...state.lastInfo,
     steps,
-    screenshotFile: shotFile,
-    content: readResult ? readResult.text : '',
-    read: readResult,
+    screenshotFile: state.shotFile,
+    content: state.readResult ? state.readResult.text : '',
+    read: state.readResult,
   };
+}
+
+// Phase 1/2 path: deterministic rule-based parser.
+async function runCommand(command, options = {}) {
+  const actions = parseCommand(command);
+  if (actions.length === 0) {
+    throw new Error('Nothing to do. Try a command like "Open google.com".');
+  }
+  return runActions(actions, { ...options, describe: describeAction });
+}
+
+// Phase 3 path: the AI proposes actions, the allowlist validates them, then the
+// same controller executes them with per-action timeouts, retries and stop checks.
+async function runAICommand(command, {
+  onStep = () => {},
+  onPlan = () => {},
+  appUrl = null,
+  shouldStop = () => false,
+} = {}) {
+  if (shouldStop()) throw new StopError();
+  const config = ai.getConfig();
+
+  let plan;
+  try {
+    plan = await ai.planCommand(command, { config, shouldStop });
+  } catch (error) {
+    if (shouldStop()) throw new StopError();
+    throw new Error(`AI planner failed: ${error.message}`);
+  }
+
+  onPlan(plan.actions.map(describeAIAction));
+  if (shouldStop()) throw new StopError();
+
+  const result = await runActions(plan.actions, {
+    onStep,
+    appUrl,
+    shouldStop,
+    actionTimeoutMs: config.actionTimeoutMs,
+    retries: config.retries,
+    describe: describeAIAction,
+  });
+
+  const links = await getPageLinks(8);
+  let answer = '';
+  try {
+    answer = await ai.finalizeResponse(command, {
+      steps: result.steps,
+      title: result.title,
+      url: result.url,
+      excerpt: result.content,
+      links,
+    }, { config, shouldStop });
+  } catch (error) {
+    if (shouldStop()) throw new StopError();
+    answer = `I completed ${result.steps.length} action${result.steps.length === 1 ? '' : 's'}. Last page: ${result.title || result.url || 'the task tab'}.`;
+  }
+
+  return { ...result, answer, links, plan: plan.actions, mode: 'ai' };
 }
 
 module.exports = {
   runCommand,
+  runAICommand,
   parseCommand,
   openApp,
   getBrowser,
   closeBrowser,
+  StopError,
   SCREENSHOTS_DIR,
 };

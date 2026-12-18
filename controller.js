@@ -602,6 +602,47 @@ async function waitFor(ms) {
   await page.waitForTimeout(ms);
 }
 
+// Collect a few useful links from the current page for the AI's final answer.
+async function getPageLinks(limit = 8) {
+  if (!session || !session.page) return [];
+  try {
+    return await session.page.evaluate((max) => {
+      const seen = new Set();
+      const links = [];
+      const noise = /support\.google\.com|accounts\.google\.com|policies\.google\.com|\/webhp|google\.com\/preferences|google\.com\/intl/i;
+      const roots = ['#search', '#rso', 'main', 'article', '[role="main"]'];
+
+      const collect = (anchors) => {
+        for (const a of anchors) {
+          let href;
+          try {
+            href = a.href;
+          } catch {
+            continue;
+          }
+          if (!/^https?:\/\//i.test(href) || seen.has(href) || noise.test(href)) continue;
+          const text = (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+          if (!text || text.length < 3) continue;
+          seen.add(href);
+          links.push({ text, href });
+          if (links.length >= max) return;
+        }
+      };
+
+      // Result links first, then any remaining page links.
+      for (const selector of roots) {
+        const root = document.querySelector(selector);
+        if (root) collect(root.querySelectorAll('a[href]'));
+        if (links.length >= max) break;
+      }
+      if (links.length < max) collect(document.querySelectorAll('a[href]'));
+      return links;
+    }, limit);
+  } catch {
+    return [];
+  }
+}
+
 module.exports = {
   // session
   getBrowser,
@@ -623,6 +664,7 @@ module.exports = {
   readPageContent,
   goBackPage,
   waitFor,
+  getPageLinks,
   // shared
   resolveUrl,
   SCREENSHOTS_DIR,

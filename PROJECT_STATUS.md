@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-18_
 
-Neo is a Windows desktop-style browser-task automation app: a plain-English command bar drives a **visible, persistent Chrome browser** through Playwright. The app has completed Phase 1 (command bar + browser control) and the Phase 2 browser-controller work is implemented and tested, but **not yet committed/pushed**.
+Neo is a Windows desktop-style browser-task automation app: a plain-English command bar drives a **visible, persistent Chrome browser** through Playwright. Phases 1 and 2 are complete and pushed. Phase 3 (AI intelligence) is implemented and verified: a local Ollama model (`qwen2.5:7b`) proposes an allowlisted action plan, Neo validates it, and the existing Playwright controller executes it with limits, timeouts, retries and a stop button.
 
 ---
 
@@ -14,13 +14,16 @@ Neo is a Windows desktop-style browser-task automation app: a plain-English comm
 
 ```
 my-project/ (React 19 + Vite 8 + Tailwind v4 UI, http://localhost:5173 in dev)
-        │  fetch /api/run, /api/status   (Vite proxies /api and /screenshots → :3001)
+        │  fetch /api/run, /api/status, /api/ai/*  (Vite proxies /api and /screenshots → :3001)
         ▼
-server.js (Express 5 API, http://localhost:3001)
-        │  runCommand(command, { appUrl, onStep })
+server.js (Express 5 API, http://localhost:3001)  ← mode: 'rules' | 'ai', stop flag, AI config
+        │
+        ├── rules: automation.js parseCommand(command) → validated internal actions
+        └── ai:    ai.js → Ollama qwen2.5:7b → aiPlan.js validatePlan() → allowed actions
+        │
         ▼
-automation.js  ── rule-based plain-English parser + command runner
-        │        parseCommand() → actions[] → controller calls
+automation.js  ── shared runActions executor (onStep, stop checks, timeouts, retries)
+        │
         ▼
 controller.js  ── persistent visible Chrome session (Playwright)
         │        Neo tab + task tab in one maximized Chrome window
@@ -28,10 +31,10 @@ controller.js  ── persistent visible Chrome session (Playwright)
 Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .chrome-profile/)
 ```
 
-- **Runtime flow:** UI `POST /api/run { command }` → `runCommand` parses the command into actions → controller functions run them on the **task tab** beside the Neo tab → server returns `{ ok, title, url, steps, screenshot, content }`. While running, the UI polls `GET /api/status` (every 350 ms) to tick off steps.
+- **Runtime flow:** UI `POST /api/run { command, mode }` → rules path parses with `parseCommand`, AI path asks the local model for a JSON action plan and validates it with `aiPlan.js` → `runActions` executes actions on the **task tab** beside the Neo tab → server returns `{ ok, title, url, steps, screenshot, content, answer, links, plan, mode }`. While running, the UI polls `GET /api/status` (every 350 ms) to tick off steps. `POST /api/stop` sets a cooperative stop flag checked before/during actions and during AI requests.
 - **Single shared Chrome window, tab-based:** The Neo app is the first tab (`appPage`). The first command opens a **new tab beside it** (`context.newPage()`); follow-up commands reuse that task tab. The window is maximized at startup via CDP. After a command completes, focus **stays on the task tab** (no switch back to Neo). `close tab` / `Close task tab` closes only the task tab and brings the Neo tab forward. A standalone run without `appUrl` uses Chrome's first tab and closes the whole browser on close.
 - **Browser stays open between commands** and only closes when the user asks to close (or the server stops gracefully via SIGINT/SIGTERM). **Screenshots are taken only when the command requests one.**
-- **Parser:** deterministic rule-based parser (`parseCommand` in `automation.js`) — not an LLM; designed so it can be swapped for an LLM later while keeping the controller API and `runCommand` contract.
+- **Two planners, one executor:** the deterministic rule parser (`parseCommand`) remains the default and works offline; the AI planner (`ai.js` + `aiPlan.js`) is opt-in via the composer's AI toggle. Both feed the same `runActions` executor and controller API. The AI never touches Playwright or Node APIs directly.
 - **Dev runner:** `scripts/dev.js` starts the backend and Vite together; `NEO_APP_URL` defaults to `http://localhost:5173/` so the Chrome Neo tab points at the Vite URL. If port 5173 is already listening on IPv4/IPv6, it reuses that Vite instead of spawning a duplicate (works around Vite 8's single-dev-process command lock).
 
 ---
@@ -128,20 +131,39 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 - User commands have a Copy button underneath (clipboard API with a legacy `execCommand` fallback) that is hidden until the command is hovered/focused, with transient "Copied" feedback.
 - Project text uses a ChatGPT-like system UI font stack (`ui-sans-serif`, `-apple-system`, `Segoe UI`, ...); no external font download.
 
+### Phase 3 — AI intelligence (implemented & verified)
+- **Provider:** local Ollama (first and only provider so far), default `http://localhost:11434`, default model **`qwen2.5:7b`** (installed and verified); other installed models can be selected from the UI settings.
+- **`ai.js`**: config load/save (`neo-ai-config.json`, gitignored; env overrides `NEO_AI_BASE_URL` / `NEO_AI_MODEL`), `/api/chat` client with JSON mode for planning, robust JSON extraction (handles fences/prose), plan prompt, final-answer prompt, connection test (`/api/tags`), per-request AbortController timeout + stop watcher.
+- **`aiPlan.js` — allowlist.** Only these actions can ever execute: `navigate`, `search`, `click`, `type`, `press`, `scroll`, `read`, `screenshot`, `back`, `wait`. Validation rejects:
+  - any code-like field (`code`, `script`, `eval`, `shell`, `command`, `path`, …) — explicitly blocks arbitrary JS/shell execution;
+  - unknown actions/keys/directions; non-`http(s)` URLs (including `javascript:` and `file:`); URLs with credentials;
+  - wrong field types, overlong values, and plans above `maxActions` (default 10).
+  - Model-produced targets are resolved by Neo (element text/role/CSS locator); no model string is ever passed to `eval`, `Function`, a shell, or Node APIs.
+- **`automation.js`** now shares `runActions` between rules and AI: `onStep`, cooperative `shouldStop`, per-action timeout (default 25 s), retries (default 1) only on safe-to-retry actions, and a 250 ms chunked wait so Stop works mid-wait. `runAICommand` plans → validates → executes → collects page links → asks the model for a short final answer (with fallback text).
+- **`controller.js`** adds `getPageLinks()` which prefers result/main content and filters Google boilerplate, so the final answer includes useful links.
+- **`server.js`** adds `mode` in `/api/run` and `/api/status`, `POST /api/stop`, `GET/POST /api/ai/config`, `POST /api/ai/test`; AI response includes `answer`, `links`, `plan`, `mode`.
+- **UI**: composer AI toggle (persisted as `neo.mode`), AI settings panel (base URL, model, Save, Test connection), Stop button while running, Result card with final answer and link chips.
+- **`phase3.js`** + `npm run phase3`: standalone planner demo; `npm run phase3 -- --run` also executes (stop dev server first due to the Chrome profile lock).
+- **Verified:**
+  - Validator unit checks rejected code fields, `javascript:`/`file:` URLs, unknown actions/keys, wrong types and oversized plans.
+  - `npm run phase3` produced a valid 2-action plan from `qwen2.5:7b` for the sample request.
+  - `POST /api/run { mode:'ai' }` with the user's example command produced: Navigate → Search → Read, final answer naming React docs/courses, and 8 result links.
+  - Stop during AI planning returned `stopped: true` in ~0.3 s; stop during a 15 s wait also returned in ~0.3 s.
+  - UI end-to-end: AI toggle, Test connection (models listed), AI command → steps + Page content + Result answer + link chip; no console errors.
+
 ---
 
 ## 4. Features currently in progress
 
-- Phase 2 was committed and pushed as `0f9ef45`; the interrupted `npm run phase1` regression passed before that commit.
-- The latest UI refinements above are applied and committed with the updated status document.
-- No partially written code or known broken feature.
+- Phase 3 code and status update are the current uncommitted working tree; no known broken feature.
+- Default mode remains `rules` for backward compatibility; AI mode is opt-in in the UI or via `POST /api/run { mode: 'ai' }`.
 
 ---
 
 ## 5. Features remaining
 
-- Commit and push the Phase 2 changes, and re-confirm `npm run phase1`.
-- Eventually replace the rule-based parser with an LLM/intent parser (planned "swap later" decision), keeping `runCommand` and `controller.js` as the stable boundary.
+- Commit and push the Phase 3 changes.
+- Optional next phases (not required by Phase 3):
 - Optional/future polish (not required by Phase 1/2):
   - Richer parser coverage / natural-language synonyms and follow-up context.
   - Persistent chat/task storage beyond browser `localStorage` (database is not used yet; `mongoose` is installed but unused).
@@ -156,12 +178,16 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 | Path | Purpose |
 |---|---|
 | `controller.js` | **Phase 2 browser controller.** Persistent visible Chrome session + reusable action functions (`openWebsite`, `clickElement`, `enterText`, `pressKey`, `scrollPage`, `searchWeb`, `openSearchResult`, `takeScreenshot`, `readPageContent`, `goBackPage`, `waitFor`), task-tab lifecycle, URL resolution, site aliases. |
-| `automation.js` | Plain-English parser + `runCommand` orchestrator; imports controller functions; exports `runCommand, parseCommand, openApp, getBrowser, closeBrowser, SCREENSHOTS_DIR`. |
-| `server.js` | Express API on port 3001: `/api/status`, `/api/run`, `/screenshots`, static dist UI, startup `openApp`, graceful Chrome shutdown on SIGINT/SIGTERM, `NEO_APP_URL` override, `EADDRINUSE` handling. |
+| `ai.js` | **Phase 3 AI client.** Local Ollama config + `/api/chat` planner/finalizer, JSON extraction, timeouts, stop watcher, connection test. |
+| `aiPlan.js` | **Phase 3 allowlist.** Action schema, strict validation/sanitization (no code/shell, http(s) URLs only, action/key/length limits), AI step labels. |
+| `automation.js` | Rule parser + shared `runActions` executor (stop, timeout, retries) and `runAICommand` (plan → validate → execute → answer); exports `runCommand, runAICommand, parseCommand, openApp, getBrowser, closeBrowser, StopError, SCREENSHOTS_DIR`. |
+| `server.js` | Express API on port 3001: `/api/status` (mode/stop/AI), `/api/run` (rules or AI), `/api/stop`, `/api/ai/config`, `/api/ai/test`, `/screenshots`, static dist UI, startup `openApp`, graceful Chrome shutdown, `NEO_APP_URL` override, `EADDRINUSE` handling. |
+| `phase3.js` | Phase 3 milestone demo (`npm run phase3`): asks qwen2.5:7b for a validated plan; `--run` executes it. |
+| `neo-ai-config.json` | Gitignored runtime AI config (provider/baseUrl/model/limits), editable from the UI. |
 | `phase1.js` | Legacy Phase 1 milestone script (`npm run phase1`): runs a fixed command (`Open Google, search for "MERN stack", open the first result, take a screenshot, close Chrome`) standalone. |
 | `phase2.js` | Phase 2 milestone/demo script (`npm run phase2`): exercises all 8 controller actions in visible Chrome on Wikipedia; always closes the browser at the end. |
 | `scripts/dev.js` | One-command dev runner (`npm run dev`): starts backend with `NEO_APP_URL=http://localhost:5173/` and Vite (or reuses existing Vite on 5173); signal handling/clean shutdown. |
-| `my-project/src/App.jsx` | Full React chat UI: resizable history sidebar with scrollbar and divided header, composer/menu, experimental voice input, copy-under-command, step checklist, screenshot card, result chip, Page content card, `/api/run` + `/api/status` integration, localStorage persistence. |
+| `my-project/src/App.jsx` | Full React chat UI: resizable history sidebar, composer/menu, AI toggle + settings (Ollama base URL/model/test), Stop button, experimental voice input, copy-under-command, step checklist, screenshot card, result chip, Page content card, AI Result card with links, `/api/*` integration, localStorage persistence. |
 | `my-project/public/neo-logo.svg` | NEO wordmark used in the sidebar logo area (monochrome, scales cleanly). |
 | `my-project/src/main.jsx`, `index.html`, `src/index.css`, `vite.config.js` | React entry/title (`Neo — Task Automation`), Tailwind import, Vite config with Tailwind plugin and `/api` + `/screenshots` proxy to port 3001. |
 | `my-project/src/App.css`, `src/assets/*`, `public/*` | Scaffold assets/styles (largely unused by current UI). |
@@ -194,13 +220,13 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 
 **Current repo / environment state (after this session):**
 - `npm run dev` is running: backend on 3001, Vite on 5173, automation Chrome open on the Neo tab. A separate non-automation Chrome window may also be open; it is untouched.
-- Phase 2 was committed/pushed as `0f9ef45`; the UI refinements and this status update are committed together. `git status` is clean.
-- `screenshots/` is empty (test screenshots removed).
+- Phases 1–2 and earlier UI refinements were committed/pushed (`0f9ef45`, `ed20116`, `4307972`, `15c31ca`, `545a8c1`, `e72316d`). Phase 3 files are currently uncommitted.
+- `screenshots/` is empty (test screenshots removed); `neo-ai-config.json` was not created because settings were only tested, not saved.
 - **Regression resolved:** The earlier `npm run phase1` run was interrupted, then a retry exposed a real hang: Google result links that open a new tab made `locator.click()` wait for a navigation that never settles on the original page. Fixed in `controller.js` by clicking with `{ noWaitAfter: true }` in both `clickElement` and `openSearchResult` (new tabs are already detected via `context.pages()`). `npm run phase1` now passes end-to-end and its test screenshot was removed.
 - **Documentation note:** there is no `AGENTS.md` in the repo or checked parent/home locations. The only `README.md` is `my-project/README.md` (untouched Vite template text); this file is the authoritative project status.
 
-**Known limitations / operational notes (not blocking Phase 2):**
-- **Profile lock:** only one Chrome process can use `.chrome-profile`. Running `npm run phase1` / `npm run phase2` while `npm run dev`/server is running will fail with a friendly "Chrome is already open with Neo's profile" error. Force-stopping the server via `Stop-Process` can leave the automation Chrome open (profile locked); closing that Chrome window or stopping via Ctrl+C avoids it. After forced kills Chrome may show a "Restore pages?" bubble.
+**Known limitations / operational notes:**
+- **Profile lock:** only one Chrome process can use `.chrome-profile`. Running `npm run phase1` / `npm run phase2` / `npm run phase3 -- --run` while `npm run dev`/server is running will fail with a friendly "Chrome is already open with Neo's profile" error. Force-stopping the server via `Stop-Process` can leave the automation Chrome open (profile locked); closing that Chrome window or stopping via Ctrl+C avoids it. After forced kills Chrome may show a "Restore pages?" bubble.
 - **Vite 8 single-dev-process lock:** second Vite for `my-project` fails; `scripts/dev.js` avoids this by reusing port 5173 if reachable on `127.0.0.1`/`::1`. Edge case: if a non-Vite process occupies 5173, `dev.js` will wrongly assume Vite is running and skip starting Vite.
 - **Windows coordinates/DIPs:** window maximize uses CDP `windowState: 'maximized'`; no tiling/split logic remains.
 - **Google CAPTCHA:** Google may redirect to `/sorry/`; `searchWeb` throws a friendly CAPTCHA error. Persistent profile normally avoids this.
@@ -210,6 +236,7 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 - **Chat history** is per Chrome profile in `localStorage` (`neo.chats.v1`); the sidebar width is stored in `neo.sidebar.width`. Clearing browser data clears both. No database.
 - **Voice input is experimental:** requires a browser with the Web Speech API (Chrome recommended), localhost/HTTPS, and microphone permission; speech is inserted into the draft for review, not sent automatically.
 - **Single run at a time:** `/api/run` returns 409 while another command is running.
+- **AI limits:** default 10 actions, 25 s per action, 1 retry on safe actions, 90 s plan timeout, 45 s answer timeout. Only one provider (local Ollama) is implemented; no cloud keys are stored. Ollama must be running for AI mode; rules mode works without it. A model may still propose a poor plan — validation guarantees safety, not success. Stop is cooperative: it aborts between actions/250 ms wait chunks and cancels in-flight AI HTTP requests; a running Playwright action itself is not hard-killed (its own timeout still applies).
 - Git reports LF→CRLF conversion warnings on Windows (cosmetic; not an error).
 
 ---
@@ -253,14 +280,18 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 
 | Method | Endpoint | Request | Response |
 |---|---|---|---|
-| GET | `/api/status` | — | `200 { running: boolean, steps: string[], currentIndex: number }` (`currentIndex` is `-1` when idle; `steps` holds the latest run's labels) |
-| POST | `/api/run` | `{ "command": string }` | `200 { ok: true, title, url, steps: string[], screenshot: "/screenshots/<file>" \| null, content: string }`; `400 { ok:false, error }` empty command; `409 { ok:false, error }` already running; `500 { ok:false, error }` command failure |
+| GET | `/api/status` | — | `200 { running, steps, currentIndex, mode: "rules"\|"ai", stopRequested, ai: { provider, model } }` (`currentIndex` is `-1` when idle) |
+| POST | `/api/run` | `{ "command": string, "mode"?: "rules"\|"ai" }` | `200 { ok: true, title, url, steps: string[], screenshot, content, answer, links: [{text,href}], plan, mode }`; `400` empty; `409` already running; `500 { ok:false,error,mode }` failure; stopped runs return `200 { ok:false, error:"Stopped by user.", stopped:true, steps, mode }` |
+| POST | `/api/stop` | — | `{ ok:true, stopped:true }` while running, else `{ ok:false, error:"Nothing is running." }` |
+| GET | `/api/ai/config` | — | `200 { provider, baseUrl, model, planTimeoutMs, answerTimeoutMs, maxActions, actionTimeoutMs, retries }` |
+| POST | `/api/ai/config` | Partial config fields | Updated config; validates base URL/model/numeric limits |
+| POST | `/api/ai/test` | — | `{ ok:true, models:string[], config }` or `500 { ok:false, error }` |
 | GET | `/screenshots/<file>` | — | Static PNG from `screenshots/` |
 | GET | `/*` (when `my-project/dist` exists) | — | Static built React UI (used by `npm run server` on port 3001) |
 
 **Dev server:** Vite on `http://localhost:5173` serves the live React UI and proxies `/api` and `/screenshots` to `http://localhost:3001` (`my-project/vite.config.js`).
 
-**Frontend calls:** `POST /api/run`, `GET /api/status` (polled every 350 ms while a command is running). `screenshot` values are `/screenshots/...` URLs used directly by `<img>`.
+**Frontend calls:** `POST /api/run`, `GET /api/status` (polled every 350 ms), `POST /api/stop`, `GET/POST /api/ai/config`, `POST /api/ai/test`. `screenshot` values are `/screenshots/...` URLs used directly by `<img>`. AI config persists in `neo-ai-config.json` (gitignored); mode persists in `localStorage['neo.mode']`.
 
 ---
 
@@ -290,7 +321,14 @@ npm run phase2
 
 # Phase 1 legacy milestone demo (STOP the dev/server first!)
 npm run phase1
+
+# Phase 3 AI planner demo (needs Ollama running; no browser unless --run is passed)
+npm run phase3
+npm run phase3 -- --run    # STOP the dev/server first (Chrome profile lock)
 ```
+
+- AI mode needs Ollama running locally with `qwen2.5:7b` (default); install/pull it with `ollama pull qwen2.5:7b` if missing. Rules mode works without Ollama.
+- Change the AI base URL/model from the composer's gear button or with env vars `NEO_AI_BASE_URL` / `NEO_AI_MODEL`.
 
 - Stop `npm run dev` with **Ctrl+C** in its terminal (lets the backend close Chrome cleanly).
 - URLs: UI `http://localhost:5173/` (dev) or `http://localhost:3001/` (built UI via `npm run server`); API `http://localhost:3001`.
@@ -300,17 +338,14 @@ npm run phase1
 
 ## 10. Exact next development task
 
-1. **Finalize Phase 2 (commit/push + final dev check):** _The Phase 1 regression is already done and passing._
-   - Ensure no server/Chrome is using the profile; if a leftover automation Chrome process exists (command line contains `Project_Neo\.chrome-profile`), close it.
-   - Test screenshot(s) from the regression were removed; `screenshots/` is empty.
-   - Rebuild UI if needed (`npm run build`; `my-project/dist` is gitignored and already current).
-   - Stage and commit the Phase 2 work (plus this status document):
+1. **Finalize Phase 3 (commit/push + final UI check):** _All Phase 3 verification is already done and passing._
+   - `screenshots/` is empty and no config file was saved; `npm run build` is current.
+   - Stage and commit:
      ```powershell
-     git add automation.js controller.js phase2.js server.js package.json my-project/src/App.jsx PROJECT_STATUS.md
-     git commit -m "Phase 2: add reusable browser controller with type, read, back and press"
+     git add ai.js aiPlan.js phase3.js automation.js controller.js server.js package.json .gitignore my-project/src/App.jsx PROJECT_STATUS.md
+     git commit -m "Phase 3: add local AI action planner with allowlist, limits and stop"
      git push origin main
      ```
-     (`scripts/dev.js` is unchanged since its last commit; verify with `git status`.)
-   - Start the app with `npm run dev` and sanity-check one command from the UI (e.g. `Open example.com, read the page`).
+   - `npm run dev` is already running; confirm the AI toggle and one AI command from the UI (already verified in this session).
 
-2. **Following task (next phase / planned enhancement):** swap the rule-based `parseCommand` in `automation.js` for an LLM/intent parser while keeping `runCommand(command, { onStep, appUrl })` and the `controller.js` action API unchanged (all 8 actions are already exposed as reusable functions). Keep screenshots on-request-only, keep Chrome visible, and preserve the tab-beside-Neo + stays-on-task-tab behavior.
+2. **Following task (next enhancement, not yet required):** add more capable models/providers behind the same `ai.js` adapter interface, richer plan context (e.g. DOM snapshot passed to the model for target resolution), and optional multi-step replanning after a failed action. Keep the allowlist in `aiPlan.js` as the only execution boundary, and preserve screenshots-on-request, visible Chrome, and the tab-beside-Neo behavior.

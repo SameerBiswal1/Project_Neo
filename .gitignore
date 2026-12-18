@@ -3,3 +3,4 @@ node_modules/
 .chrome-profile/
 dist/
 screenshots/
+neo-ai-config.json
