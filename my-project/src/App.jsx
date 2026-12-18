@@ -106,7 +106,7 @@ const MORE_TOOLS = [
   { id: 'click', label: 'Click on text', icon: 'pointer', empty: 'Click on ', append: 'click ' },
   { id: 'scroll', label: 'Scroll down', icon: 'scroll', empty: 'Scroll down', append: 'scroll down' },
   { id: 'wait', label: 'Wait 2 seconds', icon: 'clock', empty: 'Wait 2 seconds', append: 'wait 2 seconds' },
-  { id: 'close', label: 'Close task window', icon: 'x', empty: 'Close tab', append: 'close tab' },
+  { id: 'close', label: 'Close task tab', icon: 'x', empty: 'Close tab', append: 'close tab' },
 ]
 
 function loadChats() {

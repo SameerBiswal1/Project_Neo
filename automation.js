@@ -215,80 +215,16 @@ function describeAction(action) {
     case 'screenshot':
       return 'Take a screenshot';
     case 'close':
-      return 'Close task window';
+      return 'Close task tab';
     default:
       return action.type;
   }
 }
 
-// One shared Chrome profile: the Neo app lives in the left window and task pages
-// open in a second Chrome window tiled beside it (no extra tabs).
+// One shared Chrome window that hosts the Neo app tab and the task tab.
 let session = null; // { context, appPage, page }
 
 const IN_USE = /already in use|ProcessSingleton|SingletonLock|user data directory/i;
-
-async function getScreenBox(page) {
-  try {
-    const box = await page.evaluate(() => ({
-      left: typeof screen.availLeft === 'number' ? screen.availLeft : 0,
-      top: typeof screen.availTop === 'number' ? screen.availTop : 0,
-      width: screen.availWidth || 1280,
-      height: screen.availHeight || 720,
-    }));
-    if (box.width > 0 && box.height > 0) return box;
-  } catch {
-    // fall through to defaults
-  }
-  return { left: 0, top: 0, width: 1280, height: 720 };
-}
-
-async function setWindowBounds(context, page, bounds) {
-  try {
-    const cdp = await context.newCDPSession(page);
-    const { windowId } = await cdp.send('Browser.getWindowForTarget');
-    await cdp.send('Browser.setWindowBounds', {
-      windowId,
-      bounds: { ...bounds, windowState: 'normal' },
-    });
-    await cdp.detach().catch(() => {});
-  } catch {
-    // Window placement is cosmetic; never fail a task over it.
-  }
-}
-
-// Neo gets the left half of the screen.
-async function placeAppWindow(context, appPage) {
-  const box = await getScreenBox(appPage);
-  const half = Math.floor(box.width / 2);
-  await setWindowBounds(context, appPage, { left: box.left, top: box.top, width: half, height: box.height });
-}
-
-// Creates a new Chrome window for the task (not a tab) and tiles it on the right half.
-async function createTaskWindow(browser) {
-  const { context, appPage } = browser;
-  const base = appPage || context.pages()[0];
-
-  let taskPage = null;
-  if (base) {
-    try {
-      const pagePromise = context.waitForEvent('page', { timeout: 10000 }).catch(() => null);
-      const cdp = await context.newCDPSession(base);
-      await cdp.send('Target.createTarget', { url: 'about:blank', newWindow: true });
-      await cdp.detach().catch(() => {});
-      taskPage = await pagePromise;
-    } catch {
-      taskPage = null;
-    }
-  }
-  if (!taskPage) taskPage = await context.newPage();
-
-  if (appPage) {
-    const box = await getScreenBox(appPage);
-    const half = Math.floor(box.width / 2);
-    await setWindowBounds(context, taskPage, { left: box.left + half, top: box.top, width: box.width - half, height: box.height });
-  }
-  return taskPage;
-}
 
 async function launchBrowser(appUrl) {
   // A persistent profile + hidden automation flags keeps Google from showing its CAPTCHA page.
@@ -296,7 +232,7 @@ async function launchBrowser(appUrl) {
   const context = await chromium.launchPersistentContext(PROFILE_DIR, {
     channel: 'chrome',
     headless: false,
-    viewport: null,
+    viewport: { width: 1280, height: 800 },
     ignoreDefaultArgs: ['--enable-automation'],
     args: ['--disable-blink-features=AutomationControlled'],
   });
@@ -305,10 +241,9 @@ async function launchBrowser(appUrl) {
   let page = null;
 
   if (appUrl) {
-    // Left window hosts the Neo app; task pages open in a window beside it.
+    // First tab hosts the Neo app; task pages open in new tabs beside it.
     appPage = context.pages()[0] ?? (await context.newPage());
     await appPage.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
-    await placeAppWindow(context, appPage);
   } else {
     page = context.pages()[0] ?? (await context.newPage());
   }
@@ -358,9 +293,9 @@ async function closeBrowser() {
   if (current) await current.context.close().catch(() => {});
 }
 
-// Runs a plain-English command in a task window beside Neo.
+// Runs a plain-English command in a task tab beside the Neo app tab.
 // onStep(label, index, total) is called as each step starts.
-// Without appUrl (standalone CLI run) the command just uses Chrome's first window.
+// Without appUrl (standalone CLI run) the command just uses Chrome's first tab.
 async function runCommand(command, { onStep = () => {}, appUrl = null } = {}) {
   const actions = parseCommand(command);
   if (actions.length === 0) {
@@ -381,9 +316,9 @@ async function runCommand(command, { onStep = () => {}, appUrl = null } = {}) {
 
   const { context } = browser;
 
-  // No task window yet (first command or the user closed it): open a Chrome window beside Neo.
+  // No task tab yet (first command or the user closed it): open a new tab beside Neo.
   if (!browser.page) {
-    browser.page = await createTaskWindow(browser);
+    browser.page = await context.newPage();
   }
   let page = browser.page;
   await page.bringToFront().catch(() => {});
@@ -393,10 +328,10 @@ async function runCommand(command, { onStep = () => {}, appUrl = null } = {}) {
     browser.page = next;
   };
 
-  // Closing keeps the Neo browser window alive: only the task window goes away.
+  // Closing keeps the Neo browser window alive: only the task tab goes away.
   const closeTaskTab = async () => {
     if (!browser.appPage) {
-      // Standalone CLI run: there is no Neo window to keep, so close the whole browser.
+      // Standalone CLI run: there is no Neo tab to keep, so close the whole browser.
       await closeBrowser();
       return;
     }
