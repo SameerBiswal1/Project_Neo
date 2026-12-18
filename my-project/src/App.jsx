@@ -345,7 +345,12 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ command: text }),
       })
-      const data = await res.json()
+      let data
+      try {
+        data = await res.json()
+      } catch {
+        throw new Error('Cannot reach the Neo server on port 3001. Start it with "npm run server" (or run "npm run dev" to start both server and UI).')
+      }
       if (!data.ok) throw new Error(data.error || 'The command failed.')
 
       const finalSteps = data.steps || []

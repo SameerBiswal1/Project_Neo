@@ -470,56 +470,52 @@ async function runCommand(command, { onStep = () => {}, appUrl = null } = {}) {
     await page.screenshot({ path: path.join(SCREENSHOTS_DIR, shotFile) });
   };
 
-  try {
-    for (let i = 0; i < actions.length; i++) {
-      const action = actions[i];
-      onStep(steps[i], i, steps.length);
+  for (let i = 0; i < actions.length; i++) {
+    const action = actions[i];
+    onStep(steps[i], i, steps.length);
 
-      switch (action.type) {
-        case 'goto':
-          await goto(action.target);
-          await rememberPage();
-          break;
-        case 'search':
-          await search(action.query, action.site);
-          await rememberPage();
-          break;
-        case 'openResult':
-          await openResult(action.index);
-          await rememberPage();
-          break;
-        case 'click':
-          await clickText(action.text);
-          await rememberPage();
-          break;
-        case 'wait':
-          await page.waitForTimeout(action.ms);
-          break;
-        case 'scroll': {
-          if (action.direction === 'down') await page.mouse.wheel(0, 700);
-          else if (action.direction === 'up') await page.mouse.wheel(0, -700);
-          else if (action.direction.includes('bottom')) await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-          else await page.evaluate(() => window.scrollTo(0, 0));
-          await page.waitForTimeout(800);
-          break;
-        }
-        case 'screenshot':
-          await screenshot();
-          await rememberPage();
-          break;
-        case 'close':
-          await rememberPage();
-          await closeTaskTab();
-          break;
-        default:
-          break;
+    switch (action.type) {
+      case 'goto':
+        await goto(action.target);
+        await rememberPage();
+        break;
+      case 'search':
+        await search(action.query, action.site);
+        await rememberPage();
+        break;
+      case 'openResult':
+        await openResult(action.index);
+        await rememberPage();
+        break;
+      case 'click':
+        await clickText(action.text);
+        await rememberPage();
+        break;
+      case 'wait':
+        await page.waitForTimeout(action.ms);
+        break;
+      case 'scroll': {
+        if (action.direction === 'down') await page.mouse.wheel(0, 700);
+        else if (action.direction === 'up') await page.mouse.wheel(0, -700);
+        else if (action.direction.includes('bottom')) await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+        else await page.evaluate(() => window.scrollTo(0, 0));
+        await page.waitForTimeout(800);
+        break;
       }
+      case 'screenshot':
+        await screenshot();
+        await rememberPage();
+        break;
+      case 'close':
+        await rememberPage();
+        await closeTaskTab();
+        break;
+      default:
+        break;
     }
-  } finally {
-    // Hand focus back to the Neo tab so the reply is visible.
-    if (browser.appPage) await browser.appPage.bringToFront().catch(() => {});
   }
 
+  // Focus stays on the task tab when the command finishes (do not switch back to Neo).
   return { ...lastInfo, steps, screenshotFile: shotFile };
 }
 

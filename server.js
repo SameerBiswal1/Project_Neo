@@ -8,7 +8,7 @@ const { runCommand, openApp, closeBrowser } = require('./automation');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
-const APP_URL = `http://localhost:${PORT}`;
+const APP_URL = process.env.NEO_APP_URL || `http://localhost:${PORT}`;
 const DIST_DIR = path.join(__dirname, 'my-project', 'dist');
 
 app.use(cors());
@@ -65,12 +65,20 @@ if (fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
 }
 
-app.listen(PORT, () => {
+const httpServer = app.listen(PORT, () => {
   console.log(`Neo server running at ${APP_URL}`);
   // Open the Neo app in Chrome; tasks then run in tabs beside it.
   openApp(APP_URL)
     .then(() => console.log('Neo opened in Chrome. Tasks run in a new tab beside it.'))
     .catch((error) => console.log(`Could not open Chrome automatically: ${error.message}`));
+});
+
+httpServer.on('error', (error) => {
+  if (error.code === 'EADDRINUSE') {
+    console.error(`Port ${PORT} is already in use. Is the Neo server already running?`);
+    process.exit(1);
+  }
+  throw error;
 });
 
 // Close the automation Chrome window when the server stops.
