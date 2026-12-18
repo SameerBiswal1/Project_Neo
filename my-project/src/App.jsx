@@ -1,0 +1,640 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+
+const STORAGE_KEY = 'neo.chats.v1'
+
+const ICONS = {
+  edit: (
+    <>
+      <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+      <path d="M18.4 2.6a1 1 0 0 1 3 3l-9 9a2 2 0 0 1-.9.5l-2.8.8a.5.5 0 0 1-.6-.6l.8-2.9a2 2 0 0 1 .5-.8z" />
+    </>
+  ),
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M2 12h20" />
+      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+    </>
+  ),
+  window: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 9h18" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <path d="m21 15-4.5-4.5L6 21" />
+    </>
+  ),
+  dots: (
+    <>
+      <circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none" />
+    </>
+  ),
+  pointer: <path d="M4 4l7 17 2.6-7.4L21 11z" />,
+  scroll: (
+    <>
+      <path d="m7 6 5 5 5-5" />
+      <path d="m7 13 5 5 5-5" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
+  x: <path d="M18 6 6 18M6 6l12 12" />,
+  pin: (
+    <>
+      <path d="M12 17v5" />
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+    </>
+  ),
+  pencil: (
+    <>
+      <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z" />
+      <path d="m15 5 4 4" />
+    </>
+  ),
+  trash: (
+    <>
+      <path d="M3 6h18" />
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+    </>
+  ),
+  arrowUp: (
+    <>
+      <path d="M12 19V5" />
+      <path d="m5 12 7-7 7 7" />
+    </>
+  ),
+  check: <path d="m20 6-11 11-5-5" />,
+}
+
+function Icon({ name, className = 'h-4 w-4', filled = false }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill={filled ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      {ICONS[name]}
+    </svg>
+  )
+}
+
+// Only actions the engine actually supports right now.
+const QUICK_TOOLS = [
+  { id: 'search', label: 'Search', icon: 'globe', empty: 'Search Google for ', append: 'search for ' },
+  { id: 'site', label: 'Open site', icon: 'window', empty: 'Open ', append: 'open ' },
+  { id: 'screenshot', label: 'Screenshot', icon: 'image', empty: 'Take a screenshot', append: 'take a screenshot' },
+]
+
+const MORE_TOOLS = [
+  { id: 'click', label: 'Click on text', icon: 'pointer', empty: 'Click on ', append: 'click ' },
+  { id: 'scroll', label: 'Scroll down', icon: 'scroll', empty: 'Scroll down', append: 'scroll down' },
+  { id: 'wait', label: 'Wait 2 seconds', icon: 'clock', empty: 'Wait 2 seconds', append: 'wait 2 seconds' },
+  { id: 'close', label: 'Close task tab', icon: 'x', empty: 'Close tab', append: 'close tab' },
+]
+
+function loadChats() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function newId() {
+  return globalThis.crypto?.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+}
+
+function makeTitle(text) {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  return clean.length > 42 ? `${clean.slice(0, 42).trimEnd()}…` : clean
+}
+
+function patchMessage(chats, chatId, messageId, updater) {
+  return chats.map((chat) => {
+    if (chat.id !== chatId) return chat
+    return {
+      ...chat,
+      messages: chat.messages.map((message) => (message.id === messageId ? updater(message) : message)),
+    }
+  })
+}
+
+function MessageRow({ message }) {
+  if (message.role === 'user') {
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-3xl bg-neutral-800 px-4 py-2.5 text-[15px] leading-6 text-neutral-100">
+          {message.text}
+        </div>
+      </div>
+    )
+  }
+
+  const steps = message.steps || []
+
+  return (
+    <div className="flex gap-3">
+      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-[11px] font-bold text-black">
+        N
+      </div>
+      <div className="min-w-0 flex-1 space-y-3">
+        {steps.length > 0 && (
+          <ol className="space-y-2">
+            {steps.map((label, index) => {
+              const done = index < message.completed
+              const active = message.running && index === message.currentIndex
+              return (
+                <li key={index} className="flex items-center gap-2.5 text-[13px]">
+                  {done ? (
+                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-black">
+                      <Icon name="check" className="h-2.5 w-2.5" />
+                    </span>
+                  ) : active ? (
+                    <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+                      <span className="h-3 w-3 animate-spin rounded-full border-2 border-neutral-700 border-t-white" />
+                    </span>
+                  ) : (
+                    <span className="h-4 w-4 shrink-0 rounded-full border border-neutral-700" />
+                  )}
+                  <span className={done ? 'text-neutral-300' : active ? 'text-white' : 'text-neutral-600'}>
+                    {label}
+                  </span>
+                </li>
+              )
+            })}
+          </ol>
+        )}
+
+        {message.running && steps.length === 0 && (
+          <p className="flex items-center gap-2.5 text-[13px] text-neutral-400">
+            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-neutral-700 border-t-white" />
+            Working...
+          </p>
+        )}
+
+        {message.screenshot && (
+          <a
+            href={message.screenshot}
+            target="_blank"
+            rel="noreferrer"
+            className="block w-fit max-w-full overflow-hidden rounded-xl border border-neutral-800"
+          >
+            <img
+              src={message.screenshot}
+              alt="Screenshot requested by the command"
+              className="max-h-[420px] w-auto max-w-full object-contain"
+            />
+          </a>
+        )}
+
+        {message.url && !message.error && (
+          <a
+            href={message.url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex max-w-full items-center gap-2 rounded-full border border-neutral-800 px-3 py-1.5 text-xs text-neutral-400 transition hover:border-neutral-600 hover:text-neutral-200"
+          >
+            <Icon name="globe" className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{message.title || message.url}</span>
+          </a>
+        )}
+
+        {message.error && (
+          <p className="rounded-xl border border-neutral-800 bg-neutral-900/60 px-3.5 py-2.5 text-[13px] text-neutral-300">
+            {message.error}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export default function App() {
+  const [chats, setChats] = useState(loadChats)
+  const [activeChatId, setActiveChatId] = useState(null)
+  const [input, setInput] = useState('')
+  const [activeRun, setActiveRun] = useState(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [editingId, setEditingId] = useState(null)
+  const [draftTitle, setDraftTitle] = useState('')
+  const inputRef = useRef(null)
+  const endRef = useRef(null)
+  const progressSigRef = useRef('')
+
+  // Persist chat history in this browser.
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(chats))
+    } catch {
+      // Storage unavailable or full.
+    }
+  }, [chats])
+
+  // While a run is active, follow the live steps reported by the server.
+  useEffect(() => {
+    if (!activeRun) return
+    const { chatId, messageId } = activeRun
+    const timer = setInterval(async () => {
+      try {
+        const data = await (await fetch('/api/status')).json()
+        if (!data.running) return
+        const sig = `${(data.steps || []).length}:${data.currentIndex}`
+        if (sig === progressSigRef.current) return
+        progressSigRef.current = sig
+        setChats((prev) =>
+          patchMessage(prev, chatId, messageId, (message) => ({
+            ...message,
+            steps: data.steps || [],
+            currentIndex: data.currentIndex ?? -1,
+          }))
+        )
+      } catch {
+        // Ignore transient polling errors; the POST response handles failures.
+      }
+    }, 350)
+    return () => clearInterval(timer)
+  }, [activeRun])
+
+  // Auto-grow the command bar up to a few lines.
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+  }, [input])
+
+  const activeChat = chats.find((chat) => chat.id === activeChatId) || null
+  const hasMessages = Boolean(activeChat && activeChat.messages.length > 0)
+  const lastMessage = activeChat?.messages[activeChat.messages.length - 1]
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [activeChatId, activeChat?.messages.length, lastMessage?.currentIndex, lastMessage?.running])
+
+  const orderedChats = useMemo(
+    () =>
+      [...chats].sort(
+        (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt
+      ),
+    [chats]
+  )
+
+  async function send() {
+    const text = input.trim()
+    if (!text || activeRun) return
+
+    const existing = chats.find((chat) => chat.id === activeChatId)
+    const chatId = existing ? existing.id : newId()
+    const replyId = newId()
+    const now = Date.now()
+
+    const userMessage = { id: newId(), role: 'user', text, createdAt: now }
+    const replyMessage = {
+      id: replyId,
+      role: 'assistant',
+      running: true,
+      steps: [],
+      currentIndex: -1,
+      completed: 0,
+      error: '',
+      title: '',
+      url: '',
+      screenshot: null,
+      createdAt: now,
+    }
+
+    setChats((prev) => {
+      const base = existing
+        ? prev
+        : [{ id: chatId, title: makeTitle(text), pinned: false, createdAt: now, messages: [] }, ...prev]
+      return base.map((chat) =>
+        chat.id === chatId
+          ? { ...chat, updatedAt: now, messages: [...chat.messages, userMessage, replyMessage] }
+          : chat
+      )
+    })
+    setActiveChatId(chatId)
+    setInput('')
+    setMenuOpen(false)
+    progressSigRef.current = ''
+    setActiveRun({ chatId, messageId: replyId })
+
+    try {
+      const res = await fetch('/api/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: text }),
+      })
+      const data = await res.json()
+      if (!data.ok) throw new Error(data.error || 'The command failed.')
+
+      const finalSteps = data.steps || []
+      setChats((prev) =>
+        patchMessage(prev, chatId, replyId, (message) => ({
+          ...message,
+          running: false,
+          steps: finalSteps,
+          currentIndex: -1,
+          completed: finalSteps.length,
+          title: data.title || '',
+          url: data.url || '',
+          screenshot: data.screenshot || null,
+        }))
+      )
+    } catch (error) {
+      setChats((prev) =>
+        patchMessage(prev, chatId, replyId, (message) => ({
+          ...message,
+          running: false,
+          currentIndex: -1,
+          completed: Math.max(message.currentIndex, 0),
+          error: error.message || 'The command failed.',
+        }))
+      )
+    } finally {
+      setActiveRun(null)
+    }
+  }
+
+  function selectChat(id) {
+    if (activeRun?.chatId !== id) setMenuOpen(false)
+    setActiveChatId(id)
+    setEditingId(null)
+    setInput('')
+  }
+
+  function startNewChat() {
+    setActiveChatId(null)
+    setInput('')
+    setMenuOpen(false)
+    setEditingId(null)
+    inputRef.current?.focus()
+  }
+
+  function deleteChat(id) {
+    setChats((prev) => prev.filter((chat) => chat.id !== id))
+    if (activeChatId === id) setActiveChatId(null)
+    if (editingId === id) setEditingId(null)
+  }
+
+  function togglePin(id) {
+    setChats((prev) => prev.map((chat) => (chat.id === id ? { ...chat, pinned: !chat.pinned } : chat)))
+  }
+
+  function startRename(chat) {
+    setEditingId(chat.id)
+    setDraftTitle(chat.title)
+  }
+
+  function commitRename(id) {
+    const title = draftTitle.trim()
+    if (title) {
+      setChats((prev) => prev.map((chat) => (chat.id === id ? { ...chat, title: title.slice(0, 60) } : chat)))
+    }
+    setEditingId(null)
+  }
+
+  function addTool(tool) {
+    setInput((prev) => {
+      const base = prev.trim().replace(/[,\s]+$/, '')
+      return base ? `${base}, ${tool.append}` : tool.empty
+    })
+    setMenuOpen(false)
+    setTimeout(() => {
+      const el = inputRef.current
+      if (!el) return
+      el.focus()
+      const end = el.value.length
+      el.setSelectionRange(end, end)
+    }, 0)
+  }
+
+  const composer = (
+    <div className="rounded-[28px] border border-neutral-800 bg-[#1b1b1b] px-5 pb-3.5 pt-4 shadow-[0_12px_40px_rgba(0,0,0,0.45)]">
+      <textarea
+        ref={inputRef}
+        rows={1}
+        value={input}
+        onChange={(event) => setInput(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault()
+            send()
+          }
+        }}
+        placeholder="Ask anything..."
+        spellCheck={false}
+        className="block max-h-40 w-full resize-none overflow-y-auto bg-transparent text-[15px] leading-6 text-neutral-100 outline-none placeholder:text-neutral-500"
+      />
+
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <div className="relative flex flex-wrap items-center gap-1">
+          {QUICK_TOOLS.map((tool) => (
+            <button
+              key={tool.id}
+              type="button"
+              onClick={() => addTool(tool)}
+              disabled={Boolean(activeRun)}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-neutral-300 transition hover:bg-neutral-800 hover:text-white disabled:opacity-40"
+            >
+              <Icon name={tool.icon} className="h-4 w-4" />
+              {tool.label}
+            </button>
+          ))}
+
+          <button
+            type="button"
+            onClick={() => setMenuOpen((open) => !open)}
+            disabled={Boolean(activeRun)}
+            aria-label="More actions"
+            className="inline-flex items-center rounded-lg px-2 py-1.5 text-neutral-300 transition hover:bg-neutral-800 hover:text-white disabled:opacity-40"
+          >
+            <Icon name="dots" className="h-5 w-5" />
+          </button>
+
+          {menuOpen && (
+            <>
+              <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
+              <div className="absolute bottom-full left-0 z-20 mb-2 w-52 rounded-xl border border-neutral-800 bg-[#1b1b1b] p-1 shadow-2xl shadow-black/60">
+                {MORE_TOOLS.map((tool) => (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => addTool(tool)}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] text-neutral-300 transition hover:bg-neutral-800 hover:text-white"
+                  >
+                    <Icon name={tool.icon} className="h-4 w-4" />
+                    {tool.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3">
+          <span className="h-8 w-px bg-neutral-700" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={send}
+            disabled={!input.trim() || Boolean(activeRun)}
+            aria-label="Send command"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-black transition hover:bg-neutral-200 disabled:cursor-not-allowed disabled:bg-neutral-700 disabled:text-neutral-400"
+          >
+            {activeRun ? (
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-neutral-500 border-t-neutral-200" />
+            ) : (
+              <Icon name="arrowUp" className="h-5 w-5" />
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-[#141414] text-neutral-100">
+      <aside className="flex w-72 shrink-0 flex-col bg-[#0a0a0a] p-3">
+        <div className="flex items-center gap-2.5 px-2 pb-3 pt-1.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-xs font-bold text-black">
+            N
+          </div>
+          <span className="text-[15px] font-semibold tracking-tight">Neo</span>
+        </div>
+
+        <button
+          type="button"
+          onClick={startNewChat}
+          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm text-neutral-300 transition hover:bg-neutral-900 hover:text-white"
+        >
+          <Icon name="edit" className="h-4 w-4" />
+          New chat
+        </button>
+
+        <div className="mt-4 flex-1 overflow-y-auto">
+          {orderedChats.length === 0 ? (
+            <p className="px-2.5 py-2 text-xs text-neutral-600">No chats yet.</p>
+          ) : (
+            <ul className="space-y-0.5">
+              {orderedChats.map((chat) => {
+                const isActive = chat.id === activeChatId
+                const isEditing = chat.id === editingId
+                return (
+                  <li
+                    key={chat.id}
+                    className={`group relative flex items-center rounded-xl transition ${
+                      isActive
+                        ? 'bg-neutral-800/80 text-white'
+                        : 'text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200'
+                    }`}
+                  >
+                    {isEditing ? (
+                      <input
+                        autoFocus
+                        value={draftTitle}
+                        onChange={(event) => setDraftTitle(event.target.value)}
+                        onBlur={() => commitRename(chat.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') commitRename(chat.id)
+                          if (event.key === 'Escape') setEditingId(null)
+                        }}
+                        className="w-full rounded-xl bg-transparent px-2.5 py-2 text-sm text-white outline-none"
+                      />
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => selectChat(chat.id)}
+                          className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left text-sm"
+                        >
+                          {chat.pinned && <Icon name="pin" filled className="h-3.5 w-3.5 shrink-0 text-neutral-200" />}
+                          <span className="truncate">{chat.title}</span>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-0.5 pr-1.5 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+                          <button
+                            type="button"
+                            onClick={() => togglePin(chat.id)}
+                            title={chat.pinned ? 'Unpin chat' : 'Pin chat'}
+                            aria-label={chat.pinned ? 'Unpin chat' : 'Pin chat'}
+                            className="rounded-md p-1.5 text-neutral-500 transition hover:bg-neutral-700 hover:text-white"
+                          >
+                            <Icon name="pin" filled={Boolean(chat.pinned)} className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => startRename(chat)}
+                            title="Rename chat"
+                            aria-label="Rename chat"
+                            className="rounded-md p-1.5 text-neutral-500 transition hover:bg-neutral-700 hover:text-white"
+                          >
+                            <Icon name="pencil" className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteChat(chat.id)}
+                            title="Delete chat"
+                            aria-label="Delete chat"
+                            className="rounded-md p-1.5 text-neutral-500 transition hover:bg-neutral-700 hover:text-white"
+                          >
+                            <Icon name="trash" className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+
+        <p className="px-2.5 pb-1 pt-3 text-[11px] text-neutral-600">Chat history is saved in this browser.</p>
+      </aside>
+
+      <main className="flex min-w-0 flex-1 flex-col bg-[#141414]">
+        {hasMessages ? (
+          <>
+            <div className="flex-1 overflow-y-auto">
+              <div className="mx-auto w-full max-w-3xl space-y-7 px-6 pb-6 pt-8">
+                {activeChat.messages.map((message) => (
+                  <MessageRow key={message.id} message={message} />
+                ))}
+                <div ref={endRef} />
+              </div>
+            </div>
+            <div className="px-6 pb-7 pt-2">
+              <div className="mx-auto w-full max-w-3xl">{composer}</div>
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center px-6">
+            <div className="w-full max-w-3xl translate-y-[7vh]">
+              <h1 className="mb-6 text-center text-3xl font-semibold tracking-tight text-neutral-200">Neo</h1>
+              {composer}
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  )
+}
