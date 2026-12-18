@@ -1,7 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100" role="img" aria-label="Neo">
-  <g fill="#f5f5f5">
-    <path d="M16 18h28l34 40V18h26v64h-28L42 42v40H16z" />
-    <path d="M112 18h76v18h-48v10h62v16h-62v20h48v18h-76z" />
-    <path fill-rule="evenodd" d="M240 16a34 34 0 1 0 0 68 34 34 0 1 0 0-68zm0 18a16 16 0 1 1 0 32 16 16 0 1 1 0-32z" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 110" role="img" aria-label="Neo">
+  <title>NEO</title>
+  <g fill="#f2f2f2">
+    <!-- N -->
+    <path d="M24 20h26l50 46V20h24v70h-26L48 44v46H24z" />
+    <!-- E -->
+    <path d="M134 20h76v20h-52v7h44v18h-44v7h52v18h-76z" />
+    <!-- O -->
+    <path fill-rule="evenodd" d="M252 20a35 35 0 1 0 0 70 35 35 0 1 0 0-70zm0 18a17 17 0 1 1 0 34 17 17 0 1 1 0-34z" />
   </g>
 </svg>

@@ -119,12 +119,14 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
   - `npm run build` succeeds (dist rebuilt with Phase 2 UI; `my-project/dist` is gitignored).
   - `npm run phase1` passed after the refactor (MERN Stack Explained result opened, screenshot saved, Chrome closed). A minimal controller fix was required: `clickElement` and `openSearchResult` now call `locator.click({ noWaitAfter: true })` so links that open a new tab don't hang Playwright's navigation wait.
 
-### UI refinements (latest session)
-- Sidebar is resizable by dragging its right edge (240–480 px, persisted as `neo.sidebar.width`), has subtle monochrome scrollbars, and separates the logo/New chat header from chat history with a border plus a "CHATS" section label and count.
-- The NEO wordmark is rendered from `my-project/public/neo-logo.svg` in the sidebar logo area; the old "N" badge/text placeholder was removed.
+### UI refinements (latest sessions)
+- Sidebar is resizable by dragging its right edge (240–480 px, persisted as `neo.sidebar.width`), has subtle monochrome scrollbars, and separates the logo/New chat header from chat history with a border and a plain "Chats" section label (no count badge).
+- The NEO wordmark in `my-project/public/neo-logo.svg` was redrawn closer to the supplied design (heavy geometric N/E with three-bar E and circular O ring); the old "N" badge/text placeholder was removed.
+- New chat uses a plus icon with a refined subtle border and hover state. The assistant "N" avatar and the empty-state "Neo" heading were replaced with a small sparkle glyph; no "Neo" text sits beside commands or above the composer.
 - Command bar simplified: the Search / Open site / Screenshot chips were removed. Only the More actions menu, the experimental voice button, and the send button remain.
 - Experimental voice-to-command button uses the browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`), appends recognized speech to the existing draft, and reports unsupported/denied/no-speech states. Chrome/localhost recommended.
-- User commands now have a Copy button underneath (clipboard API with a legacy `execCommand` fallback), with transient "Copied" feedback.
+- User commands have a Copy button underneath (clipboard API with a legacy `execCommand` fallback) that is hidden until the command is hovered/focused, with transient "Copied" feedback.
+- Project text uses a ChatGPT-like system UI font stack (`ui-sans-serif`, `-apple-system`, `Segoe UI`, ...); no external font download.
 
 ---
 

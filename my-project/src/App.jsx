@@ -90,6 +90,13 @@ const ICONS = {
       <path d="M8 22h8" />
     </>
   ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  sparkle: (
+    <>
+      <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />
+      <circle cx="19" cy="5" r="1" fill="currentColor" stroke="none" />
+    </>
+  ),
   eye: (
     <>
       <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
@@ -198,7 +205,7 @@ function MessageRow({ message }) {
 
   if (message.role === 'user') {
     return (
-      <div className="flex flex-col items-end gap-1.5">
+      <div className="group flex flex-col items-end gap-1.5">
         <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-3xl bg-neutral-800 px-4 py-2.5 text-[15px] leading-6 text-neutral-100">
           {message.text}
         </div>
@@ -207,7 +214,7 @@ function MessageRow({ message }) {
           onClick={copyText}
           aria-label="Copy command"
           title="Copy command"
-          className="inline-flex items-center gap-1.5 px-1 text-[11px] text-neutral-500 transition hover:text-neutral-200"
+          className="inline-flex items-center gap-1.5 px-1 text-[11px] text-neutral-500 opacity-0 transition hover:text-neutral-200 focus:opacity-100 group-hover:opacity-100"
         >
           <Icon name={copied ? 'check' : 'copy'} className="h-3.5 w-3.5" />
           {copied ? 'Copied' : 'Copy'}
@@ -220,8 +227,8 @@ function MessageRow({ message }) {
 
   return (
     <div className="flex gap-3">
-      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-[11px] font-bold text-black">
-        N
+      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-neutral-800 bg-neutral-900 text-neutral-300">
+        <Icon name="sparkle" className="h-4 w-4" />
       </div>
       <div className="min-w-0 flex-1 space-y-3">
         {steps.length > 0 && (
@@ -254,7 +261,7 @@ function MessageRow({ message }) {
         {message.running && steps.length === 0 && (
           <p className="flex items-center gap-2.5 text-[13px] text-neutral-400">
             <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-neutral-700 border-t-white" />
-            Working...
+            Running command…
           </p>
         )}
 
@@ -710,18 +717,15 @@ export default function App() {
           <button
             type="button"
             onClick={startNewChat}
-            className="mt-3 flex w-full items-center gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/60 px-3 py-2 text-sm text-neutral-200 transition hover:border-neutral-700 hover:bg-neutral-800 hover:text-white"
+            className="mt-3 flex w-full items-center gap-2.5 rounded-xl border border-neutral-800/80 bg-neutral-900/40 px-3 py-2 text-sm text-neutral-200 shadow-[0_1px_0_rgba(255,255,255,0.03)_inset] transition hover:border-neutral-600 hover:bg-neutral-800/70 hover:text-white"
           >
-            <Icon name="edit" className="h-4 w-4" />
+            <Icon name="plus" className="h-4 w-4" />
             New chat
           </button>
         </div>
 
-        <div className="flex items-center justify-between px-2.5 pb-2 pt-4 text-[10px] font-medium uppercase tracking-[0.16em] text-neutral-600">
-          <span>Chats</span>
-          <span className="rounded-full bg-neutral-900 px-1.5 py-0.5 text-[10px] tracking-normal text-neutral-500">
-            {orderedChats.length}
-          </span>
+        <div className="px-2.5 pb-2 pt-4 text-[10px] font-medium uppercase tracking-[0.16em] text-neutral-600">
+          Chats
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">
@@ -838,7 +842,11 @@ export default function App() {
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center px-6">
             <div className="w-full max-w-3xl translate-y-[7vh]">
-              <h1 className="mb-6 text-center text-3xl font-semibold tracking-tight text-neutral-200">Neo</h1>
+              <div className="mb-6 flex justify-center">
+                <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-neutral-800 bg-neutral-900 text-neutral-300">
+                  <Icon name="sparkle" className="h-5 w-5" />
+                </div>
+              </div>
               {composer}
             </div>
           </div>
