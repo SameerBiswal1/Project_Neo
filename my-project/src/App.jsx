@@ -842,11 +842,9 @@ export default function App() {
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center px-6">
             <div className="w-full max-w-3xl translate-y-[7vh]">
-              <div className="mb-6 flex justify-center">
-                <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-neutral-800 bg-neutral-900 text-neutral-300">
-                  <Icon name="sparkle" className="h-5 w-5" />
-                </div>
-              </div>
+              <h1 className="mb-6 text-center text-2xl font-medium tracking-tight text-neutral-400 sm:text-3xl">
+                What&apos;s on your mind today?
+              </h1>
               {composer}
             </div>
           </div>
