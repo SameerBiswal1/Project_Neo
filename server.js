@@ -69,7 +69,7 @@ const httpServer = app.listen(PORT, () => {
   console.log(`Neo server running at ${APP_URL}`);
   // Open the Neo app in Chrome; tasks then run in tabs beside it.
   openApp(APP_URL)
-    .then(() => console.log('Neo opened in Chrome. Tasks run in a new tab beside it.'))
+    .then(() => console.log('Neo opened in Chrome. Tasks run in a window beside it.'))
     .catch((error) => console.log(`Could not open Chrome automatically: ${error.message}`));
 });
 
