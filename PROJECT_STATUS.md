@@ -121,7 +121,7 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 
 ### UI refinements (latest sessions)
 - Sidebar is resizable by dragging its right edge (240–480 px, persisted as `neo.sidebar.width`), has subtle monochrome scrollbars, and separates the logo/New chat header from chat history with a border and a plain "Chats" section label (no count badge).
-- The NEO wordmark in `my-project/public/neo-logo.svg` was redrawn closer to the supplied design (heavy geometric N/E with three-bar E and circular O ring); the old "N" badge/text placeholder was removed.
+- The sidebar logo in `my-project/public/neo-logo.svg` is the supplied uppercase `NEO` wordmark (heavy N, three-bar E, circular O) in white on a small black chip; the old "N" badge/text placeholder was removed.
 - New chat uses a plus icon with a refined subtle border and hover state. The assistant "N" avatar and the empty-state "Neo" heading were replaced with a small sparkle glyph; no "Neo" text sits beside commands or above the composer.
 - Command bar simplified: the Search / Open site / Screenshot chips were removed. Only the More actions menu, the experimental voice button, and the send button remain.
 - Experimental voice-to-command button uses the browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`), appends recognized speech to the existing draft, and reports unsupported/denied/no-speech states. Chrome/localhost recommended.

@@ -711,8 +711,10 @@ export default function App() {
         style={{ width: sidebarWidth }}
       >
         <div className="border-b border-neutral-800/70 px-1 pb-3 pt-1">
-          <div className="flex h-9 items-center px-1">
-            <img src="/neo-logo.svg" alt="Neo" className="h-9 w-auto max-w-[80%] object-contain object-left" />
+          <div className="flex items-center px-1">
+            <div className="inline-flex rounded-md border border-neutral-800 bg-black px-1.5 py-1">
+              <img src="/neo-logo.svg" alt="NEO" className="h-6 w-auto object-contain" />
+            </div>
           </div>
           <button
             type="button"

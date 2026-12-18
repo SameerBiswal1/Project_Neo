@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 110" role="img" aria-label="Neo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 110" role="img" aria-label="NEO">
   <title>NEO</title>
-  <g fill="#f2f2f2">
+  <g fill="#f5f5f5">
     <!-- N -->
     <path d="M24 20h26l50 46V20h24v70h-26L48 44v46H24z" />
     <!-- E -->
