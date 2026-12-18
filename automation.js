@@ -226,13 +226,24 @@ let session = null; // { context, appPage, page }
 
 const IN_USE = /already in use|ProcessSingleton|SingletonLock|user data directory/i;
 
+async function maximizeWindow(context, page) {
+  try {
+    const cdp = await context.newCDPSession(page);
+    const { windowId } = await cdp.send('Browser.getWindowForTarget');
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'maximized' } });
+    await cdp.detach().catch(() => {});
+  } catch {
+    // Window size is cosmetic; never fail startup over it.
+  }
+}
+
 async function launchBrowser(appUrl) {
   // A persistent profile + hidden automation flags keeps Google from showing its CAPTCHA page.
   // channel: 'chrome' uses the Chrome installed on this PC; headless: false keeps it visible.
   const context = await chromium.launchPersistentContext(PROFILE_DIR, {
     channel: 'chrome',
     headless: false,
-    viewport: { width: 1280, height: 800 },
+    viewport: null,
     ignoreDefaultArgs: ['--enable-automation'],
     args: ['--disable-blink-features=AutomationControlled'],
   });
@@ -244,6 +255,7 @@ async function launchBrowser(appUrl) {
     // First tab hosts the Neo app; task pages open in new tabs beside it.
     appPage = context.pages()[0] ?? (await context.newPage());
     await appPage.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    await maximizeWindow(context, appPage);
   } else {
     page = context.pages()[0] ?? (await context.newPage());
   }
