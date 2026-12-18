@@ -166,7 +166,8 @@ function plannerPrompt(config) {
 Allowed actions (use ONLY these, with these exact field names):
 {"action":"navigate","url":"https://example.com"}
 {"action":"search","query":"text to search","site":"google"}
-{"action":"click","target":"visible link or button text"}
+{"action":"openResult","index":1}
+{"action":"click","target":"exact visible button or link text"}
 {"action":"type","target":"search box or field label","text":"text to enter"}
 {"action":"press","key":"enter"}
 {"action":"scroll","direction":"down"}
@@ -184,9 +185,12 @@ Hard rules:
 - At most ${config.maxActions} actions. Prefer the shortest plan that gets the job done.
 - URLs must start with http:// or https://. Never use javascript:, data:, file: or localhost paths.
 - Never output code, scripts, shell commands, file paths or anything not in the schema above.
-- "target" must be visible text on the page (e.g. "Search", "Next", "email field"), not code.
-- Use "search" for finding information, then "read" to extract results.
-- Pressing Enter after typing in a search box is usually unnecessary: use "search" or add {"action":"press","key":"enter"}.`;
+- "target" must be the EXACT visible label of a button or link (e.g. "Search", "Subscribe", "Sign in"), not a description. Never write things like "video title or thumbnail", "the first result" or "search button".
+- Use "search" for finding information. Do NOT add a press/enter action after "search" — it already submits the search.
+- To open or play a search result, use {"action":"openResult","index":1} (1 = first, 2 = second). Do not use a vague click target.
+- Example for "search techno gamerz on youtube and play a video":
+  {"actions":[{"action":"search","query":"techno gamerz","site":"youtube"},{"action":"openResult","index":1}]}
+- Use "read" when the user wants the page contents or a summary of results.`;
 }
 
 async function planCommand(command, { config = loadConfig(), shouldStop = () => false } = {}) {

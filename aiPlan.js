@@ -20,6 +20,7 @@ const SITE_NAMES = Object.keys(SITES);
 const ALLOWED_ACTIONS = Object.freeze({
   navigate: { url: 'required' },
   search: { query: 'required', site: 'optional' },
+  openResult: { index: 'required' },
   click: { target: 'required' },
   type: { target: 'required', text: 'required' },
   press: { key: 'required' },
@@ -29,6 +30,10 @@ const ALLOWED_ACTIONS = Object.freeze({
   back: {},
   wait: { seconds: 'optional', ms: 'optional' },
 });
+
+const ALLOWED_NAMES = Object.freeze(
+  Object.fromEntries(Object.keys(ALLOWED_ACTIONS).map((name) => [name.toLowerCase(), name]))
+);
 
 const LIMITS = Object.freeze({
   url: 2048,
@@ -97,8 +102,9 @@ function validatePlan(raw, config = {}) {
       }
     }
 
-    const name = typeof item.action === 'string' ? item.action.toLowerCase().trim() : '';
-    if (!Object.prototype.hasOwnProperty.call(ALLOWED_ACTIONS, name)) {
+    const requested = typeof item.action === 'string' ? item.action.toLowerCase().trim() : '';
+    const name = ALLOWED_NAMES[requested];
+    if (!name) {
       throw new Error(`${where} uses an unsupported action "${item.action || '(empty)'}".`);
     }
 
@@ -115,6 +121,12 @@ function validatePlan(raw, config = {}) {
           action.site = null;
         }
         break;
+      case 'openResult': {
+        const index = validNumber(item.index, 'index', 1, 10);
+        if (!Number.isInteger(index)) throw new Error(`${where} index must be a whole number.`);
+        action.index = index;
+        break;
+      }
       case 'click':
         action.text = cleanString(item.target ?? item.text, LIMITS.target, 'target');
         break;
@@ -168,6 +180,8 @@ function describeAIAction(action) {
     }
     case 'search':
       return action.site ? `Search for "${action.query}" on ${action.site}` : `Search for "${action.query}"`;
+    case 'openResult':
+      return `Open result #${action.index}`;
     case 'click':
       return `Click "${action.text}"`;
     case 'type':

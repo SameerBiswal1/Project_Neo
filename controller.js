@@ -276,19 +276,92 @@ async function openWebsite(target) {
   await dismissConsent(page);
 }
 
-// Click: click a link or element by its visible text.
+// Click target resolution: prefer visible interactive elements with the right
+// accessible name, and never settle for a hidden tooltip that merely contains
+// the same text (YouTube has a hidden "Search" tooltip next to its real button).
+const GENERIC_TARGET_WORDS = new Set([
+  'video', 'videos', 'title', 'thumbnail', 'or', 'and', 'the', 'a', 'an',
+  'first', 'result', 'results', 'link', 'button', 'text', 'item', 'one', 'hit',
+  'page', 'click', 'play', 'open', 'select',
+]);
+
+function cleanClickTarget(text) {
+  let label = stripQuotes(text || '').trim();
+  label = label.replace(/^(?:click|press|tap)\s+(?:on\s+)?/i, '');
+  label = label.replace(/^(?:the\s+|a\s+|an\s+)?(?:button|link|tab)\s+(?:that\s+says\s+|which\s+says\s+|labeled\s+|named\s+|called\s+)?/i, '');
+  label = label.replace(/\s+(?:button|link|tab|text)$/i, '');
+  return label.trim();
+}
+
+async function firstVisible(locator, max = 8) {
+  const count = await locator.count().catch(() => 0);
+  for (let i = 0; i < Math.min(count, max); i++) {
+    const candidate = locator.nth(i);
+    const visible = await candidate.isVisible().catch(() => false);
+    if (!visible) continue;
+    const usable = await candidate
+      .evaluate((el) => !el.hasAttribute('disabled') && el.getAttribute('aria-disabled') !== 'true')
+      .catch(() => true);
+    if (usable) return candidate;
+  }
+  return null;
+}
+
+async function resolveClickTarget(page, text) {
+  const label = cleanClickTarget(text);
+  if (!label) throw new Error('No click target was provided.');
+  const re = new RegExp(escapeRegExp(label), 'i');
+  const attrValue = label.replace(/["\\]/g, '\\$&');
+  const candidates = [
+    page.getByRole('button', { name: re }),
+    page.getByRole('link', { name: re }),
+    page.getByRole('tab', { name: re }),
+    page.locator(`[aria-label*="${attrValue}" i], [title*="${attrValue}" i]`),
+  ];
+
+  // A real CSS selector is allowed too (never JavaScript or XPath).
+  if (/^(?:#|\.|\[|[a-z][a-z0-9-]*\s*[\[.#:])/i.test(label)) {
+    candidates.push(page.locator(label));
+  }
+  candidates.push(page.getByText(re, { exact: false }));
+
+  for (const locator of candidates) {
+    const found = await firstVisible(locator, 10);
+    if (found) return found;
+  }
+
+  // A vague target like "video title or thumbnail" has no meaningful words:
+  // fall back to the first visible result link instead of failing the task.
+  const words = label.toLowerCase().split(/\W+/).filter(Boolean);
+  const meaningful = words.filter((word) => word.length > 2 && !GENERIC_TARGET_WORDS.has(word));
+  if (meaningful.length === 0 && words.some((word) => ['video', 'result', 'title', 'thumbnail'].includes(word))) {
+    for (const selector of [
+      'ytd-video-renderer a#video-title',
+      'a#video-title',
+      '#search a h3',
+      '#rso a',
+      'article a',
+      'main a',
+    ]) {
+      const found = await firstVisible(page.locator(selector), 6);
+      if (found) return found;
+    }
+  }
+
+  throw new Error(
+    `Could not find a visible element matching "${label}" on ${page.url()}. Use the exact button or link text you can see.`
+  );
+}
+
+// Click: click a link or element by its visible text or accessible name.
 async function clickElement(text) {
   const page = await ensureTaskPage();
   const { context } = session;
-  const label = stripQuotes(text);
-  const escaped = escapeRegExp(label);
-  const link = page.getByRole('link', { name: new RegExp(escaped, 'i') }).first();
-  const target = (await link.count()) > 0 ? link : page.getByText(label, { exact: false }).first();
-  await target.waitFor({ state: 'visible', timeout: 10000 });
+  const target = await resolveClickTarget(page, text);
 
   const pagesBefore = context.pages().length;
   // Don't block on navigation when the clicked link opens a new tab.
-  await target.click({ noWaitAfter: true });
+  await target.click({ noWaitAfter: true, timeout: 8000 });
   await page.waitForTimeout(2000);
   const pages = context.pages();
   if (pages.length > pagesBefore) {

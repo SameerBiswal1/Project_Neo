@@ -134,11 +134,12 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 ### Phase 3 — AI intelligence (implemented & verified)
 - **Provider:** local Ollama (first and only provider so far), default `http://localhost:11434`, default model **`qwen2.5:7b`** (installed and verified); other installed models can be selected from the UI settings.
 - **`ai.js`**: config load/save (`neo-ai-config.json`, gitignored; env overrides `NEO_AI_BASE_URL` / `NEO_AI_MODEL`), `/api/chat` client with JSON mode for planning, robust JSON extraction (handles fences/prose), plan prompt, final-answer prompt, connection test (`/api/tags`), per-request AbortController timeout + stop watcher.
-- **`aiPlan.js` — allowlist.** Only these actions can ever execute: `navigate`, `search`, `click`, `type`, `press`, `scroll`, `read`, `screenshot`, `back`, `wait`. Validation rejects:
+- **`aiPlan.js` — allowlist.** Only these actions can ever execute: `navigate`, `search`, `openResult`, `click`, `type`, `press`, `scroll`, `read`, `screenshot`, `back`, `wait`. Validation rejects:
   - any code-like field (`code`, `script`, `eval`, `shell`, `command`, `path`, …) — explicitly blocks arbitrary JS/shell execution;
   - unknown actions/keys/directions; non-`http(s)` URLs (including `javascript:` and `file:`); URLs with credentials;
   - wrong field types, overlong values, and plans above `maxActions` (default 10).
-  - Model-produced targets are resolved by Neo (element text/role/CSS locator); no model string is ever passed to `eval`, `Function`, a shell, or Node APIs.
+  - Model-produced targets are resolved by Neo (visible role/label/text/CSS locator); no model string is ever passed to `eval`, `Function`, a shell, or Node APIs.
+  - `openResult` (index 1–10) is the reliable way to open/play a search result; the planner prompt now tells the model to use it instead of a vague click target, and not to press Enter after `search`.
 - **`automation.js`** now shares `runActions` between rules and AI: `onStep`, cooperative `shouldStop`, per-action timeout (default 25 s), retries (default 1) only on safe-to-retry actions, and a 250 ms chunked wait so Stop works mid-wait. `runAICommand` plans → validates → executes → collects page links → asks the model for a short final answer (with fallback text).
 - **`controller.js`** adds `getPageLinks()` which prefers result/main content and filters Google boilerplate, so the final answer includes useful links.
 - **`server.js`** adds `mode` in `/api/run` and `/api/status`, `POST /api/stop`, `GET/POST /api/ai/config`, `POST /api/ai/test`; AI response includes `answer`, `links`, `plan`, `mode`.
@@ -223,6 +224,7 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 - Phases 1–2 and earlier UI refinements were committed/pushed (`0f9ef45`, `ed20116`, `4307972`, `15c31ca`, `545a8c1`, `e72316d`). Phase 3 files are currently uncommitted.
 - `screenshots/` is empty (test screenshots removed); `neo-ai-config.json` was not created because settings were only tested, not saved.
 - **Regression resolved:** The earlier `npm run phase1` run was interrupted, then a retry exposed a real hang: Google result links that open a new tab made `locator.click()` wait for a navigation that never settles on the original page. Fixed in `controller.js` by clicking with `{ noWaitAfter: true }` in both `clickElement` and `openSearchResult` (new tabs are already detected via `context.pages()`). `npm run phase1` now passes end-to-end and its test screenshot was removed.
+- **AI click failures resolved (YouTube):** the model produced `click "Search"`, but `getByText` resolved to a hidden `<tp-yt-paper-tooltip>`; and `click "video title or thumbnail"` had no matching visible element. `resolveClickTarget` now prefers visible interactive elements by role/accessible name/title, skips hidden nodes, falls back to sensible result links only for genuinely vague targets, and otherwise returns a clear error. The planner now uses `openResult` for "play/open the first video" and never adds Enter after `search`. Verified: `search techno gamerz on youtube and play a video` now ends on a real Techno Gamerz video; `Open youtube.com and click Search` succeeds; rules-based `Open wikipedia.org, click English` still works.
 - **Documentation note:** there is no `AGENTS.md` in the repo or checked parent/home locations. The only `README.md` is `my-project/README.md` (untouched Vite template text); this file is the authoritative project status.
 
 **Known limitations / operational notes:**
