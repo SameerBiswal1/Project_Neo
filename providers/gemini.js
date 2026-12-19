@@ -6,7 +6,7 @@ const { fetchJson, splitSystem, requireKey } = require('./shared');
 const meta = {
   label: 'Google Gemini',
   defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-  defaultModel: 'gemini-2.0-flash',
+  defaultModel: 'gemini-3.8-flash',
   requiresApiKey: true,
   envKeys: ['GEMINI_API_KEY', 'NEO_AI_API_KEY'],
 };

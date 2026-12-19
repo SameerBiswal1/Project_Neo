@@ -94,14 +94,36 @@ function mergeConfig(base, patch) {
     delete apiKeys[provider];
   }
 
+  const candidateModel = clean.model || (switched ? meta.defaultModel : base.model || meta.defaultModel);
+
   return {
     ...base,
     ...clean,
     provider,
     baseUrl: clean.baseUrl || (switched ? meta.defaultBaseUrl : base.baseUrl || meta.defaultBaseUrl),
-    model: clean.model || (switched ? meta.defaultModel : base.model || meta.defaultModel),
+    model: migrateRetiredModel(provider, candidateModel),
     apiKeys,
   };
+}
+
+// Google retires Gemini models regularly (e.g. gemini-2.0-flash was shut down
+// in 2026). Saved configs that still name a retired model are moved forward
+// transparently instead of failing with HTTP 404 on every run.
+const RETIRED_MODELS = {
+  gemini: new Set([
+    'gemini-2.0-flash',
+    'gemini-2.0-flash-lite',
+    'gemini-1.5-flash',
+    'gemini-1.5-flash-8b',
+    'gemini-1.5-pro',
+    'gemini-1.0-pro',
+  ]),
+};
+
+function migrateRetiredModel(provider, model) {
+  const retired = RETIRED_MODELS[provider];
+  if (retired && retired.has(model)) return (PROVIDERS[provider] || PROVIDERS.ollama).defaultModel;
+  return model;
 }
 
 function loadConfig() {
@@ -154,8 +176,13 @@ function extractJson(text) {
 
 // Thin wrapper over the factory: applies the default config and normalizes
 // the result to { text, toolCalls } for every provider.
+// Saved API keys are NEVER part of the public config object, so always
+// re-attach the full key map here — otherwise a config object that came from
+// getConfig() silently loses the saved provider keys.
 async function chatWithProvider(messages, opts = {}) {
-  const config = opts.config || loadConfig();
+  const base = opts.config || loadConfig();
+  const apiKeys = base.apiKeys || loadConfig().apiKeys;
+  const config = { ...base, apiKeys };
   return factoryChat(messages, { ...opts, config });
 }
 
@@ -337,6 +364,8 @@ async function testConnection({ config = loadConfig(), overrides = null, timeout
 module.exports = {
   PROVIDERS,
   getConfig: () => publicConfig(loadConfig()),
+  // Full runtime config (includes saved keys) — backend-only, never send to the UI.
+  getRuntimeConfig: () => loadConfig(),
   saveConfig,
   planCommand,
   replanCommand,

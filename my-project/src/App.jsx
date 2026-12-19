@@ -8,7 +8,7 @@ const DEFAULT_PROVIDERS = [
   { id: 'openai', label: 'OpenAI', defaultBaseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', requiresApiKey: false },
   { id: 'openaicompatible', label: 'OpenAI-compatible (custom)', defaultBaseUrl: '', defaultModel: 'gpt-4o-mini', requiresApiKey: false },
   { id: 'anthropic', label: 'Anthropic (Claude)', defaultBaseUrl: 'https://api.anthropic.com', defaultModel: 'claude-3-5-sonnet-latest', requiresApiKey: true },
-  { id: 'gemini', label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', defaultModel: 'gemini-2.0-flash', requiresApiKey: true },
+  { id: 'gemini', label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', defaultModel: 'gemini-3.8-flash', requiresApiKey: true },
 ]
 
 const ICONS = {

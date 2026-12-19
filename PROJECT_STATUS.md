@@ -72,7 +72,9 @@ Chrome (channel:'chrome', headless:false, persistent profile .chrome-profile/)
 | `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` | `OPENAI_API_KEY` / `NEO_AI_API_KEY` |
 | `openaicompatible` | (user-set) | `gpt-4o-mini` | `OPENAI_API_KEY` / `NEO_AI_API_KEY` |
 | `anthropic` | `https://api.anthropic.com` | `claude-3-5-sonnet-latest` | `ANTHROPIC_API_KEY` / `NEO_AI_API_KEY` |
-| `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `gemini-2.0-flash` | `GEMINI_API_KEY` / `NEO_AI_API_KEY` |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `gemini-3.8-flash` | `GEMINI_API_KEY` / `NEO_AI_API_KEY` |
+
+Retired Gemini models (e.g. `gemini-2.0-flash`) saved in an old config are migrated transparently to the provider's current default model on load.
 
 Keys are stored per provider in gitignored `neo-ai-config.json` or read from env. The API only ever returns `hasApiKey` / `apiKeySource` — **never a raw key**.
 
@@ -117,7 +119,7 @@ Keys are stored per provider in gitignored `neo-ai-config.json` or read from env
 
 ## 5. Features remaining / known gaps
 
-- **Cloud providers are implemented but UNVERIFIED** — no Gemini/OpenAI/Anthropic keys were available; only their graceful error paths were exercised (see TEST 9). Verify with real keys before relying on them.
+- **Cloud providers:** **Gemini is live-verified** (a saved key in the UI works; `gemini-3.8-flash` completed `Search for lofi music on YouTube and open the first video` → real video opened; one transient 503 "high demand" was recovered by retrying). **OpenAI / Anthropic / openaiCompatible remain UNVERIFIED** — no keys available; only graceful error paths exercised.
 - Optional future work: multi-task queue (single run at a time by design), richer parser synonyms, screenshot cleanup, removing unused deps (`dotenv`, `mongoose`), streaming token output.
 - The agent cannot hard-kill an in-flight Playwright action; stop takes effect at the next check point (action timeout still applies).
 
@@ -161,7 +163,7 @@ Keys are stored per provider in gitignored `neo-ai-config.json` or read from env
 | 6 | Rules-mode fallback `open wikipedia.org` (`mode:'rules'`) | **PASS** — `mode:rules`, correct page |
 | 7 | Stop mid-run | **PASS** — `stopped:true` response, task status `cancelled` in history |
 | 8 | Config API + key safety + connection test | **PASS** — defaults correct (temp 0.2, ctx 8192, max 15, retries 2), no raw keys ever returned, Ollama test lists 3 models |
-| 9 | Cloud providers (Gemini/OpenAI/Anthropic/openaiCompatible) | **UNVERIFIED — no API keys available.** Graceful paths confirmed: Gemini/Anthropic → "API key required…", OpenAI → reachable (real HTTP 401 "Missing bearer"), openaiCompatible without base URL → clear config error. Wire code implemented per each provider's documented tool-calling protocol but **not executed live** |
+| 9 | Cloud providers | **Gemini PASS (live, with real key)** — completed the lofi-YouTube task on `gemini-3.8-flash`. **OpenAI / Anthropic / openaiCompatible UNVERIFIED** (no keys; graceful errors only: OpenAI → real 401 "Missing bearer", Anthropic → "API key required", openaiCompatible without base URL → clear config error). Bugs found & fixed while verifying Gemini: (a) saved API keys were stripped from the public config object used by the engine, so only env keys reached providers — now the runtime config keeps keys and the chat wrapper re-attaches them; (b) `gemini-2.0-flash` was retired by Google (404) — default is now `gemini-3.8-flash` with automatic migration of retired saved models |
 
 Additional checks: `node --check` on all backend files; `npm run build` (UI compiles, dist contains socket + provider code); Socket.IO polling handshake `200 {"sid":…,"upgrades":["websocket"]}`; `/api/preview` returns a screenshot URL; `/api/tasks` history correct; `npm run phase3` (legacy planner) still works; a real run launched **from the UI** (`open youtube and play a random video`) completed with 3 steps / 18 events / history entry.
 
@@ -240,5 +242,5 @@ npm run phase3 -- --run   # also executes the plan (needs Ollama + browser)
 
 All planned work (P1–P13) is done, tested and committed. The only open verification gap:
 
-1. **Verify cloud providers with real keys** (TEST 9): add a Gemini/OpenAI/Anthropic key in the model settings, run `Test`, then one live command per provider. The adapters and native tool-calling paths are already implemented; only live execution is unverified.
+1. **Verify the remaining cloud providers with real keys** (TEST 9): OpenAI, Anthropic and openaiCompatible are implemented but not executed live. Gemini is verified. Add a key in model settings, run `Test`, then one live command per provider.
 2. Optional polish: multi-task queue, screenshot cleanup, removing unused deps (`dotenv`, `mongoose`).

@@ -94,7 +94,7 @@ async function runAgentCommand(command, {
   memory = [],
 } = {}) {
   if (shouldStop()) throw new StopError();
-  const config = ai.getConfig();
+  const config = ai.getRuntimeConfig();
   const emit = (event) => {
     try {
       onEvent({ at: Date.now(), ...event });
