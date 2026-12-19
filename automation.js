@@ -25,6 +25,10 @@ const {
   takeScreenshot,
   readPageContent,
   goBackPage,
+  goForwardPage,
+  openNewTab,
+  switchTaskTab,
+  closeTabByIndex,
   waitFor,
   getPageLinks,
   getPageSnapshot,
@@ -328,7 +332,7 @@ class StopError extends Error {
 
 // Actions that are safe to retry after a timeout. Clicking twice or taking a
 // second screenshot would duplicate a visible effect, so those are not retried.
-const RETRYABLE = new Set(['navigate', 'search', 'type', 'read', 'back', 'scroll', 'wait']);
+const RETRYABLE = new Set(['navigate', 'search', 'type', 'fill', 'read', 'back', 'forward', 'scroll', 'wait', 'inspect', 'links']);
 
 async function withTimeout(fn, ms) {
   if (!ms || ms <= 0) return fn();
@@ -371,6 +375,7 @@ async function runGuarded(fn, { timeoutMs = 0, retries = 0, shouldStop = () => f
 }
 
 async function dispatchAction(action, state) {
+  state.actionResult = null;
   switch (action.type) {
     case 'goto':
     case 'navigate':
@@ -386,6 +391,7 @@ async function dispatchAction(action, state) {
       await clickElement(action.text || action.target);
       break;
     case 'type':
+    case 'fill':
       await enterText(action.text, action.target);
       break;
     case 'press':
@@ -394,8 +400,32 @@ async function dispatchAction(action, state) {
     case 'back':
       await goBackPage();
       break;
+    case 'forward':
+      await goForwardPage();
+      break;
     case 'read':
       state.readResult = await readPageContent();
+      state.actionResult = {
+        title: state.readResult.title,
+        headings: (state.readResult.headings || []).slice(0, 6),
+        excerpt: state.readResult.text.slice(0, 1200),
+        truncated: state.readResult.truncated,
+      };
+      break;
+    case 'inspect':
+      state.actionResult = await getPageSnapshot(30);
+      break;
+    case 'links':
+      state.actionResult = { links: await getPageLinks(10) };
+      break;
+    case 'openNewTab':
+      await openNewTab(action.target || null);
+      break;
+    case 'switchTab':
+      await switchTaskTab(action.index);
+      break;
+    case 'closeTab':
+      await closeTabByIndex(action.index || null);
       break;
     case 'wait': {
       // Check the stop flag during long waits instead of only between actions.
@@ -411,6 +441,7 @@ async function dispatchAction(action, state) {
       break;
     case 'screenshot':
       state.shotFile = await takeScreenshot();
+      state.actionResult = { file: state.shotFile };
       break;
     case 'close':
       state.lastInfo = await getPageInfo();
@@ -449,6 +480,7 @@ async function runActions(actions, {
   const state = {
     shotFile: null,
     readResult: null,
+    actionResult: null,
     lastInfo: await getPageInfo(),
     shouldStop,
   };
@@ -505,6 +537,7 @@ async function runActions(actions, {
     screenshotFile: state.shotFile,
     content: state.readResult ? state.readResult.text : '',
     read: state.readResult,
+    actionResult: state.actionResult,
   };
 }
 
@@ -620,7 +653,9 @@ async function runAICommand(command, {
 module.exports = {
   runCommand,
   runAICommand,
+  runActions,
   parseCommand,
+  describeAction,
   openApp,
   getBrowser,
   closeBrowser,

@@ -28,12 +28,56 @@ const ALLOWED_ACTIONS = Object.freeze({
   read: {},
   screenshot: {},
   back: {},
+  forward: {},
+  inspect: {},
+  links: {},
   wait: { seconds: 'optional', ms: 'optional' },
+  openNewTab: { url: 'optional' },
+  switchTab: { index: 'required' },
+  closeTab: { index: 'optional' },
+});
+
+// Model-facing tool names (toolRegistry.js) may differ from internal action
+// names; aliases keep both sides working while validation stays strict.
+const ACTION_ALIASES = Object.freeze({
+  goto: 'navigate',
+  fill: 'type',
+  presskey: 'press',
+  goback: 'back',
+  goforward: 'forward',
+  inspectpage: 'inspect',
+  getpagetext: 'read',
+  getlinks: 'links',
+  takescreenshot: 'screenshot',
+  waitforpage: 'wait',
+  opentab: 'opennewtab',
+  newtab: 'opennewtab',
+  switchtab: 'switchtab',
+  closetab: 'closetab',
 });
 
 const ALLOWED_NAMES = Object.freeze(
   Object.fromEntries(Object.keys(ALLOWED_ACTIONS).map((name) => [name.toLowerCase(), name]))
 );
+
+// Block AI navigation to localhost / private network targets by default
+// (the user can opt in via config.allowPrivateUrls).
+function isPrivateHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (host === '::1' || host === '0.0.0.0' || host === '[::1]') return true;
+  if (host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan')) return true;
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 169 && b === 254) return true;
+  }
+  return false;
+}
 
 const LIMITS = Object.freeze({
   url: 2048,
@@ -51,8 +95,19 @@ function cleanString(value, max, label) {
   return cleaned;
 }
 
-function validUrl(value) {
-  const url = cleanString(value, LIMITS.url, 'url');
+function validUrl(value, config = {}) {
+  let url = cleanString(value, LIMITS.url, 'url')
+    .replace(/[.?!]+$/, '')
+    .trim();
+  // Site names from Neo's alias table ("google", "youtube", ...).
+  const compact = url.toLowerCase().replace(/\s+/g, '');
+  if (SITE_NAMES.includes(compact)) return SITES[compact];
+  // Small models often omit the scheme: "example.com" -> https://example.com,
+  // and a bare word like "google" -> https://google.com (same as resolveUrl).
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) {
+    if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[/?#]\S*)?$/i.test(url)) url = `https://${url}`;
+    else if (/^[a-z0-9-]+$/i.test(url)) url = `https://${url}.com`;
+  }
   let parsed;
   try {
     parsed = new URL(url);
@@ -65,13 +120,20 @@ function validUrl(value) {
   if (parsed.username || parsed.password) {
     throw new Error('URLs with credentials are not allowed in an AI plan.');
   }
+  if (!config.allowPrivateUrls && isPrivateHost(parsed.hostname)) {
+    throw new Error('Navigation to localhost/private network addresses is blocked for AI plans.');
+  }
   return url;
 }
 
-function validSite(value) {
+function validSite(value, config = {}) {
   const site = cleanString(value, LIMITS.site, 'site').toLowerCase().replace(/^www\./, '');
-  if (SITE_NAMES.includes(site) || /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(site)) return site;
-  throw new Error(`The site "${site}" is not supported.`);
+  const known = SITE_NAMES.includes(site) || /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(site);
+  if (!known) throw new Error(`The site "${site}" is not supported.`);
+  if (!config.allowPrivateUrls && !SITE_NAMES.includes(site) && isPrivateHost(site)) {
+    throw new Error('Searching on localhost/private network addresses is blocked for AI plans.');
+  }
+  return site;
 }
 
 function validNumber(value, label, min, max) {
@@ -103,7 +165,7 @@ function validatePlan(raw, config = {}) {
     }
 
     const requested = typeof item.action === 'string' ? item.action.toLowerCase().trim() : '';
-    const name = ALLOWED_NAMES[requested];
+    const name = ALLOWED_NAMES[requested] || ACTION_ALIASES[requested];
     if (!name) {
       throw new Error(`${where} uses an unsupported action "${item.action || '(empty)'}".`);
     }
@@ -111,12 +173,12 @@ function validatePlan(raw, config = {}) {
     const action = { type: name };
     switch (name) {
       case 'navigate':
-        action.target = validUrl(item.url ?? item.target);
+        action.target = validUrl(item.url ?? item.target, config);
         break;
       case 'search':
         action.query = cleanString(item.query, LIMITS.query, 'query');
         if (item.site !== undefined && item.site !== null && item.site !== '') {
-          action.site = validSite(item.site);
+          action.site = validSite(item.site, config);
         } else {
           action.site = null;
         }
@@ -155,14 +217,40 @@ function validatePlan(raw, config = {}) {
         } else if (item.seconds !== undefined && item.seconds !== null) {
           ms = validNumber(item.seconds, 'seconds', 0.1, 20) * 1000;
         } else {
-          throw new Error(`${where} needs "seconds" or "ms".`);
+          // "waitForPage" with no arguments means "let the page settle".
+          ms = 2000;
         }
         action.ms = Math.round(ms);
         break;
       }
+      case 'openNewTab':
+        if (item.url !== undefined && item.url !== null && item.url !== '') {
+          action.target = validUrl(item.url, config);
+        } else {
+          action.target = null;
+        }
+        break;
+      case 'switchTab': {
+        const tab = validNumber(item.index, 'index', 1, 12);
+        if (!Number.isInteger(tab)) throw new Error(`${where} index must be a whole number.`);
+        action.index = tab;
+        break;
+      }
+      case 'closeTab':
+        if (item.index !== undefined && item.index !== null && item.index !== '') {
+          const tab = validNumber(item.index, 'index', 1, 12);
+          if (!Number.isInteger(tab)) throw new Error(`${where} index must be a whole number.`);
+          action.index = tab;
+        } else {
+          action.index = null;
+        }
+        break;
       case 'read':
       case 'screenshot':
       case 'back':
+      case 'forward':
+      case 'inspect':
+      case 'links':
         break;
       default:
         break;
@@ -196,6 +284,20 @@ function describeAIAction(action) {
       return 'Take a screenshot';
     case 'back':
       return 'Go back';
+    case 'forward':
+      return 'Go forward';
+    case 'inspect':
+      return 'Inspect page elements';
+    case 'links':
+      return 'Get page links';
+    case 'openNewTab':
+      return action.target
+        ? `Open a new tab to ${action.target.replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0]}`
+        : 'Open a new tab';
+    case 'switchTab':
+      return `Switch to tab #${action.index}`;
+    case 'closeTab':
+      return action.index ? `Close tab #${action.index}` : 'Close task tab';
     case 'wait':
       return `Wait ${action.ms / 1000}s`;
     default:
@@ -205,7 +307,11 @@ function describeAIAction(action) {
 
 module.exports = {
   ALLOWED_ACTIONS,
+  ACTION_ALIASES,
   FORBIDDEN_FIELDS,
+  PRESS_KEYS,
+  DIRECTIONS,
   validatePlan,
   describeAIAction,
+  isPrivateHost,
 };

@@ -4,7 +4,8 @@ const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
-const { runCommand, runAICommand, openApp, closeBrowser, StopError } = require('./automation');
+const { runCommand, openApp, closeBrowser, StopError } = require('./automation');
+const { runAgentCommand } = require('./agentEngine');
 const ai = require('./ai');
 
 const app = express();
@@ -20,6 +21,14 @@ let steps = [];
 let currentIndex = -1;
 let mode = 'ai';
 let stopRequested = false;
+let timeline = [];
+
+const TIMELINE_STATUS_LIMIT = 60;
+
+function pushEvent(event) {
+  timeline.push(event);
+  if (timeline.length > 300) timeline.shift();
+}
 
 app.get('/api/status', (req, res) => {
   res.json({
@@ -28,6 +37,7 @@ app.get('/api/status', (req, res) => {
     currentIndex,
     mode,
     stopRequested,
+    timeline: timeline.slice(-TIMELINE_STATUS_LIMIT),
     ai: { provider: ai.getConfig().provider, model: ai.getConfig().model },
   });
 });
@@ -48,6 +58,7 @@ app.post('/api/run', async (req, res) => {
   currentIndex = -1;
   mode = requestedMode;
   stopRequested = false;
+  timeline = [];
   const shouldStop = () => stopRequested;
   const onStep = (label, index) => {
     steps[index] = label;
@@ -56,11 +67,12 @@ app.post('/api/run', async (req, res) => {
 
   try {
     const result = requestedMode === 'ai'
-      ? await runAICommand(command, {
+      ? await runAgentCommand(command, {
           appUrl: APP_URL,
           onStep,
           shouldStop,
           onPlan: (labels) => { steps = labels; },
+          onEvent: pushEvent,
         })
       : await runCommand(command, { appUrl: APP_URL, onStep, shouldStop });
 
@@ -75,12 +87,14 @@ app.post('/api/run', async (req, res) => {
       links: result.links || [],
       plan: result.plan || null,
       mode: requestedMode,
+      completed: result.completed !== false,
+      timeline,
     });
   } catch (error) {
     if (error instanceof StopError || stopRequested) {
-      return res.json({ ok: false, error: 'Stopped by user.', stopped: true, steps, mode });
+      return res.json({ ok: false, error: 'Stopped by user.', stopped: true, steps, timeline, mode });
     }
-    res.status(500).json({ ok: false, error: error.message, mode });
+    res.status(500).json({ ok: false, error: error.message, steps, timeline, mode });
   } finally {
     running = false;
     currentIndex = -1;

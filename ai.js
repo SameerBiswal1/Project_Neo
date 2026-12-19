@@ -1,21 +1,22 @@
-// Phase 3 — AI client with pluggable provider adapters for Neo.
-// Supported: ollama (default), openai (OpenAI-compatible), anthropic, gemini.
-// The model only produces an action plan; aiPlan.js validates it before anything runs.
+// AI client for Neo: config, prompts, the decision loop and final reports.
+// All provider-specific code lives in providers/*.js behind aiFactory.js;
+// this file is provider-agnostic. The model only proposes actions —
+// aiPlan.js validates every one of them before anything runs.
 const fs = require('fs');
 const path = require('path');
 const { validatePlan } = require('./aiPlan');
 const { SITES } = require('./controller');
+const { toProviderTools } = require('./toolRegistry');
+const { finalReportPrompt } = require('./promptManager');
+const {
+  PROVIDERS,
+  PROVIDER_IDS,
+  resolveApiKey,
+  chatWithProvider: factoryChat,
+  testWithProvider,
+} = require('./aiFactory');
 
 const CONFIG_FILE = path.join(__dirname, 'neo-ai-config.json');
-
-const PROVIDERS = {
-  ollama: { id: 'ollama', label: 'Ollama (Local)', defaultBaseUrl: 'http://localhost:11434', defaultModel: 'qwen2.5:7b', requiresApiKey: false, envKeys: ['NEO_AI_API_KEY'] },
-  openai: { id: 'openai', label: 'OpenAI-compatible', defaultBaseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', requiresApiKey: false, envKeys: ['OPENAI_API_KEY', 'NEO_AI_API_KEY'] },
-  anthropic: { id: 'anthropic', label: 'Anthropic (Claude)', defaultBaseUrl: 'https://api.anthropic.com', defaultModel: 'claude-3-5-sonnet-latest', requiresApiKey: true, envKeys: ['ANTHROPIC_API_KEY', 'NEO_AI_API_KEY'] },
-  gemini: { id: 'gemini', label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', defaultModel: 'gemini-2.0-flash', requiresApiKey: true, envKeys: ['GEMINI_API_KEY', 'NEO_AI_API_KEY'] },
-};
-
-const PROVIDER_IDS = Object.keys(PROVIDERS);
 
 const DEFAULTS = {
   provider: 'ollama',
@@ -24,17 +25,24 @@ const DEFAULTS = {
   apiKeys: {},
   planTimeoutMs: 90000,
   answerTimeoutMs: 45000,
-  maxActions: 10,
+  maxActions: 15,
   actionTimeoutMs: 25000,
-  retries: 1,
+  retries: 2,
+  temperature: 0.2,
+  contextLength: 8192,
+  taskTimeoutMs: 480000,
+  allowPrivateUrls: false,
 };
 
 const NUMERIC_LIMITS = {
   planTimeoutMs: [5000, 300000],
   answerTimeoutMs: [5000, 180000],
-  maxActions: [1, 20],
+  maxActions: [1, 30],
   actionTimeoutMs: [2000, 120000],
   retries: [0, 3],
+  temperature: [0, 1],
+  contextLength: [2048, 32768],
+  taskTimeoutMs: [30000, 1800000],
 };
 
 function sanitizePatch(patch) {
@@ -66,8 +74,10 @@ function sanitizePatch(patch) {
 
   for (const [key, [min, max]] of Object.entries(NUMERIC_LIMITS)) {
     const value = patch[key] == null ? NaN : Number(patch[key]);
-    if (Number.isFinite(value)) out[key] = Math.round(Math.min(max, Math.max(min, value)));
+    if (Number.isFinite(value)) out[key] = Math.round(Math.min(max, Math.max(min, value)) * (key === 'temperature' ? 1000 : 1)) / (key === 'temperature' ? 1000 : 1);
   }
+
+  if (typeof patch.allowPrivateUrls === 'boolean') out.allowPrivateUrls = patch.allowPrivateUrls;
   return out;
 }
 
@@ -103,17 +113,6 @@ function loadConfig() {
     model: process.env.NEO_AI_MODEL,
   };
   return mergeConfig(mergeConfig(DEFAULTS, env), saved);
-}
-
-function resolveApiKey(config, providerId = config.provider) {
-  const saved = config.apiKeys?.[providerId];
-  if (saved) return { key: saved, source: 'config' };
-  const meta = PROVIDERS[providerId] || PROVIDERS.ollama;
-  for (const name of meta.envKeys) {
-    const value = (process.env[name] || '').trim();
-    if (value) return { key: value, source: 'env' };
-  }
-  return { key: '', source: 'none' };
 }
 
 function publicConfig(config = loadConfig()) {
@@ -153,153 +152,11 @@ function extractJson(text) {
   }
 }
 
-function requestContext(timeoutMs, shouldStop) {
-  const controller = new AbortController();
-  let reason = 'AI request was cancelled.';
-  const timer = setTimeout(() => {
-    reason = `AI request timed out after ${Math.round(timeoutMs / 1000)}s.`;
-    controller.abort();
-  }, timeoutMs);
-  const watcher = setInterval(() => {
-    if (shouldStop?.()) { reason = 'Stopped by user.'; controller.abort(); }
-  }, 200);
-  return {
-    signal: controller.signal,
-    stop() { clearTimeout(timer); clearInterval(watcher); },
-    get reason() { return reason; },
-  };
-}
-
-async function fetchJson(url, options, label) {
-  const response = await fetch(url, options);
-  if (!response.ok) {
-    const detail = (await response.text()).slice(0, 300);
-    const error = new Error(`${label} returned ${response.status}${detail ? `: ${detail}` : '.'}`);
-    error.status = response.status;
-    throw error;
-  }
-  return response.json();
-}
-
-function requireKey(id, apiKey) {
-  const meta = PROVIDERS[id];
-  if (meta.requiresApiKey && !apiKey) {
-    throw new Error(`API key required for ${meta.label}. Add it in model settings or set ${meta.envKeys[0]}.`);
-  }
-}
-
-function splitSystem(messages) {
-  return {
-    system: messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n').trim(),
-    rest: messages.filter((m) => m.role !== 'system'),
-  };
-}
-
-const ADAPTERS = {
-  ollama: {
-    async chat(messages, { config, signal, json }) {
-      const body = { model: config.model, stream: false, messages, options: { temperature: 0.1, num_predict: 1200 } };
-      if (json) body.format = 'json';
-      const data = await fetchJson(`${config.baseUrl}/api/chat`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
-      }, 'Ollama');
-      return String(data.message?.content ?? data.response ?? '').trim();
-    },
-    async test({ config, signal }) {
-      const data = await fetchJson(`${config.baseUrl}/api/tags`, { signal }, 'Ollama');
-      return (data.models || []).map((m) => m.name || m.model).filter(Boolean);
-    },
-  },
-
-  openai: {
-    async chat(messages, { config, apiKey, signal, json }) {
-      const headers = { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) };
-      const body = { model: config.model, messages, temperature: 0.1, max_tokens: 1200, ...(json ? { response_format: { type: 'json_object' } } : {}) };
-      let data;
-      try {
-        data = await fetchJson(`${config.baseUrl}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(body), signal }, 'OpenAI-compatible API');
-      } catch (err) {
-        // Retry once without response_format for servers that reject json_object.
-        if (!(json && err.status === 400 && /response_format|json_object|json/i.test(err.message))) throw err;
-        delete body.response_format;
-        data = await fetchJson(`${config.baseUrl}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(body), signal }, 'OpenAI-compatible API');
-      }
-      const content = data.choices?.[0]?.message?.content;
-      return (Array.isArray(content) ? content.map((p) => p?.text || '').join('') : String(content ?? '')).trim();
-    },
-    async test({ config, apiKey, signal }) {
-      const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
-      const data = await fetchJson(`${config.baseUrl}/models`, { headers, signal }, 'OpenAI-compatible API');
-      return (data.data || []).map((m) => m.id).filter(Boolean);
-    },
-  },
-
-  anthropic: {
-    async chat(messages, { config, apiKey, signal }) {
-      requireKey('anthropic', apiKey);
-      const { system, rest } = splitSystem(messages);
-      const body = {
-        model: config.model, max_tokens: 1200, temperature: 0.1,
-        messages: rest.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') })),
-        ...(system ? { system } : {}),
-      };
-      const data = await fetchJson(`${config.baseUrl}/v1/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify(body), signal,
-      }, 'Anthropic');
-      return (data.content || []).filter((b) => b?.type === 'text').map((b) => b.text).join('').trim();
-    },
-    async test({ config, apiKey, signal }) {
-      requireKey('anthropic', apiKey);
-      const data = await fetchJson(`${config.baseUrl}/v1/models`, {
-        headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, signal,
-      }, 'Anthropic');
-      return (data.data || []).map((m) => m.id).filter(Boolean);
-    },
-  },
-
-  gemini: {
-    async chat(messages, { config, apiKey, signal, json }) {
-      requireKey('gemini', apiKey);
-      const { system, rest } = splitSystem(messages);
-      const body = {
-        contents: rest.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(m.content || '') }] })),
-        generationConfig: { temperature: 0.1, maxOutputTokens: 1200, ...(json ? { responseMimeType: 'application/json' } : {}) },
-        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-      };
-      const data = await fetchJson(`${config.baseUrl}/models/${encodeURIComponent(config.model)}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-        body: JSON.stringify(body), signal,
-      }, 'Gemini');
-      return (data.candidates?.[0]?.content?.parts || []).map((p) => p?.text || '').join('').trim();
-    },
-    async test({ config, apiKey, signal }) {
-      requireKey('gemini', apiKey);
-      const data = await fetchJson(`${config.baseUrl}/models`, {
-        headers: { 'x-goog-api-key': apiKey }, signal,
-      }, 'Gemini');
-      return (data.models || []).map((m) => String(m.name || '').replace(/^models\//, '')).filter(Boolean);
-    },
-  },
-};
-
-async function chatWithProvider(messages, { config = loadConfig(), timeoutMs = 60000, shouldStop = () => false, json = false } = {}) {
-  if (typeof fetch !== 'function') throw new Error('Node 18+ is required for the AI client.');
-  if (shouldStop()) throw new Error('Stopped by user.');
-  const providerId = PROVIDERS[config.provider] ? config.provider : 'ollama';
-  const context = requestContext(timeoutMs, shouldStop);
-  try {
-    const text = await ADAPTERS[providerId].chat(messages, { config, apiKey: resolveApiKey(config, providerId).key, signal: context.signal, json });
-    if (shouldStop()) throw new Error('Stopped by user.');
-    return text;
-  } catch (error) {
-    if (error.name === 'AbortError' || error.name === 'TimeoutError') throw new Error(context.reason);
-    throw error;
-  } finally {
-    context.stop();
-  }
+// Thin wrapper over the factory: applies the default config and normalizes
+// the result to { text, toolCalls } for every provider.
+async function chatWithProvider(messages, opts = {}) {
+  const config = opts.config || loadConfig();
+  return factoryChat(messages, { ...opts, config });
 }
 
 function plannerPrompt(config) {
@@ -339,7 +196,7 @@ async function planCommand(command, { config = loadConfig(), shouldStop = () => 
   const user = snapshot?.elements?.length
     ? JSON.stringify({ request: String(command), currentPage: snapshot })
     : String(command);
-  const text = await chatWithProvider(
+  const { text } = await chatWithProvider(
     [{ role: 'system', content: plannerPrompt(config) }, { role: 'user', content: user }],
     { config, timeoutMs: config.planTimeoutMs, shouldStop, json: true }
   );
@@ -358,7 +215,7 @@ A previous step failed. Look at the failed step, error message, and the current 
     error: failure.error || '',
     currentPage: failure.snapshot || { url: '', title: '', elements: [] },
   });
-  const text = await chatWithProvider(
+  const { text } = await chatWithProvider(
     [{ role: 'system', content: system }, { role: 'user', content: user }],
     { config, timeoutMs: config.planTimeoutMs, shouldStop, json: true }
   );
@@ -366,21 +223,87 @@ A previous step failed. Look at the failed step, error message, and the current 
   return { actions: validatePlan(Array.isArray(parsed) ? parsed : parsed?.actions, config), raw: text };
 }
 
+// One step of the Observe → Think → Act → Verify loop: given the system prompt
+// and the observation history, ask the model for its next decision. Uses the
+// provider's native tool calling when available and falls back to the JSON
+// decision protocol whenever the model answers with prose instead.
+function toolCallToDecision(call) {
+  if (call.name === 'done') {
+    return { decision: 'done', message: String(call.args?.message || 'Task complete.').slice(0, 600) };
+  }
+  return {
+    decision: 'act',
+    action: { action: call.name, ...(call.args && typeof call.args === 'object' ? call.args : {}) },
+    reason: String(call.args?.reason || '').slice(0, 300),
+  };
+}
+
+function parsedToDecision(parsed) {
+  if (parsed && typeof parsed === 'object') {
+    if (parsed.decision === 'done') {
+      return { decision: 'done', message: String(parsed.message || 'Task complete.').slice(0, 600) };
+    }
+    const action = parsed.action || (Array.isArray(parsed.actions) ? parsed.actions[0] : null);
+    if (action && typeof action === 'object' && !Array.isArray(action)) {
+      return { decision: 'act', action, reason: String(parsed.reason || '').slice(0, 300) };
+    }
+  }
+  return null;
+}
+
+async function decideNextAction(messages, { config = loadConfig(), shouldStop = () => false, useTools = true } = {}) {
+  const tools = useTools ? toProviderTools() : null;
+  let result = null;
+
+  if (tools) {
+    try {
+      result = await chatWithProvider(messages, { config, timeoutMs: config.planTimeoutMs, shouldStop, json: false, tools });
+    } catch (error) {
+      // Some OpenAI-compatible servers reject the tools parameter — retry in JSON mode below.
+      if (!/tool/i.test(error.message)) throw error;
+      result = null;
+    }
+    const call = result?.toolCalls?.[0];
+    if (call?.name) return toolCallToDecision(call);
+  }
+
+  // The model answered with text (or nothing): try to parse a JSON decision
+  // from it, and if that fails, retry once in strict JSON mode.
+  if (result?.text) {
+    try {
+      const parsed = extractJson(result.text);
+      const decision = parsedToDecision(parsed);
+      if (decision) return decision;
+    } catch {
+      // Fall through to the strict JSON retry below.
+    }
+  }
+  const retry = await chatWithProvider(messages, { config, timeoutMs: config.planTimeoutMs, shouldStop, json: true });
+  const decision = parsedToDecision(extractJson(retry.text));
+  if (decision) return decision;
+  throw new Error('The AI returned an unexpected decision format.');
+}
+
 async function finalizeResponse(command, context, { config = loadConfig(), shouldStop = () => false } = {}) {
   if (shouldStop()) throw new Error('Stopped by user.');
-  const system = 'You are Neo, a browser assistant. Write a short final report (2-4 sentences, plain text only, no markdown headings) of what was actually done. If useful links are provided, mention the most relevant ones by their page title. Do not claim anything that is not in the context.';
+  const completed = context.completed !== false;
+  const system = finalReportPrompt({ completed });
   const user = JSON.stringify({
     command,
+    completed,
+    ...(context.finalMessage ? { agentStatus: context.finalMessage } : {}),
     steps: context.steps || [],
+    executionLog: (context.log || []).slice(0, 20),
     title: context.title || '',
     url: context.url || '',
     pageText: (context.excerpt || '').slice(0, 1500),
     links: (context.links || []).slice(0, 6),
   });
-  return chatWithProvider(
+  const { text } = await chatWithProvider(
     [{ role: 'system', content: system }, { role: 'user', content: user }],
     { config, timeoutMs: config.answerTimeoutMs, shouldStop, json: false }
   );
+  return text;
 }
 
 async function testConnection({ config = loadConfig(), overrides = null, timeoutMs = 6000 } = {}) {
@@ -391,7 +314,7 @@ async function testConnection({ config = loadConfig(), overrides = null, timeout
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const models = await ADAPTERS[providerId].test({ config: effective, apiKey: resolveApiKey(effective, providerId).key, signal: controller.signal });
+    const models = await testWithProvider(providerId, { config: effective, apiKey: resolveApiKey(effective, providerId).key, signal: controller.signal });
     return { ok: true, models, config: publicConfig(effective) };
   } catch (error) {
     throw new Error(error.name === 'AbortError'
@@ -408,6 +331,7 @@ module.exports = {
   saveConfig,
   planCommand,
   replanCommand,
+  decideNextAction,
   finalizeResponse,
   testConnection,
   extractJson,

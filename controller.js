@@ -694,6 +694,71 @@ async function goBackPage() {
   await page.waitForTimeout(800);
 }
 
+// Navigate forward: redo the last "back" navigation.
+async function goForwardPage() {
+  const page = await ensureTaskPage();
+  const response = await page.goForward({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => null);
+  if (!response) throw new Error('There is no forward page to go to.');
+  await page.waitForTimeout(800);
+}
+
+// List the open tabs (1-based index for the agent; flags for the Neo/app tab).
+async function listTabs() {
+  if (!session) return [];
+  const pages = session.context.pages();
+  return Promise.all(
+    pages.map(async (p, i) => ({
+      index: i + 1,
+      current: p === session.page,
+      app: p === session.appPage,
+      title: (await p.title().catch(() => '')).slice(0, 80),
+      url: p.url(),
+    }))
+  );
+}
+
+// Open a new tab beside the current one (reuses an empty task tab when possible).
+async function openNewTab(url = null) {
+  if (!session) throw new Error('Browser session is not started.');
+  const { context } = session;
+  let page = session.page;
+  const blank = page && !page.isClosed() && page.url() === 'about:blank';
+  if (!page || page.isClosed() || (url && !blank)) {
+    page = await context.newPage();
+  }
+  session.page = page;
+  await page.bringToFront().catch(() => {});
+  if (url) {
+    await page.goto(resolveUrl(url), { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await dismissConsent(page);
+  }
+  return page;
+}
+
+// Switch the active task tab by 1-based index.
+async function switchTaskTab(index) {
+  if (!session) throw new Error('Browser session is not started.');
+  const pages = session.context.pages();
+  const target = pages[Number(index) - 1];
+  if (!target) throw new Error(`There is no tab #${index} (${pages.length} tab${pages.length === 1 ? '' : 's'} open).`);
+  session.page = target;
+  await target.bringToFront().catch(() => {});
+  await target.waitForLoadState('domcontentloaded').catch(() => {});
+}
+
+// Close a tab by 1-based index; without an index closes only the task tab.
+// The Neo tab is never closed from a task.
+async function closeTabByIndex(index = null) {
+  if (!session) throw new Error('Browser session is not started.');
+  if (!index) return closeTaskTab();
+  const pages = session.context.pages();
+  const target = pages[Number(index) - 1];
+  if (!target) throw new Error(`There is no tab #${index} (${pages.length} tab${pages.length === 1 ? '' : 's'} open).`);
+  if (target === session.appPage) throw new Error('The Neo tab cannot be closed from a task. Use "close tab" for the task tab.');
+  if (target === session.page) session.page = null;
+  await target.close().catch(() => {});
+}
+
 async function waitFor(ms) {
   const page = await ensureTaskPage();
   await page.waitForTimeout(ms);
@@ -799,6 +864,11 @@ module.exports = {
   takeScreenshot,
   readPageContent,
   goBackPage,
+  goForwardPage,
+  listTabs,
+  openNewTab,
+  switchTaskTab,
+  closeTabByIndex,
   waitFor,
   getPageLinks,
   getPageSnapshot,
