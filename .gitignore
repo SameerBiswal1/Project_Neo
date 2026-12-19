@@ -4,3 +4,4 @@ node_modules/
 dist/
 screenshots/
 neo-ai-config.json
+neo-history.json

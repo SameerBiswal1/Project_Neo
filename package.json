@@ -6,7 +6,9 @@
     "phase1": "node phase1.js",
     "phase2": "node phase2.js",
     "phase3": "node phase3.js",
-    "server": "node server.js"
+    "server": "node server.js",
+    "test": "node test_stage1.js && node test_tasks.js",
+    "test:ai": "node test_decide.js && node test_goaldone.js"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

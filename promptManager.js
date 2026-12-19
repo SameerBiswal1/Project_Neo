@@ -8,7 +8,22 @@ const { toolSummary } = require('./toolRegistry');
 const FULL_OBSERVATION_TURNS = 2;
 const MAX_ELEMENTS = 30;
 
-function neoSystemPrompt() {
+// Local-first memory: a compact recap of recent tasks (no database needed).
+function memorySection(memory) {
+  const items = (Array.isArray(memory) ? memory : []).slice(0, 5);
+  if (!items.length) return '';
+  const lines = items.map((task) => {
+    const status = task.completed ? 'completed' : task.status || 'unknown';
+    const result = task.title ? ` → ${task.title}` : '';
+    return `- "${task.command}" (${status})${result}`;
+  });
+  return `
+
+Recent task memory (use it for context, e.g. when the user refers to earlier requests):
+${lines.join('\n')}`;
+}
+
+function neoSystemPrompt(config = {}, memory = []) {
   return `You are NEO, an intelligent autonomous computer-use agent. Your responsibility is to understand natural-language instructions and accomplish tasks by interacting with the user's computer through approved tools.
 
 How you work — Observe → Think → Act → Verify:
@@ -33,7 +48,8 @@ ${toolSummary()}
 Decision protocol (both forms are valid — use whichever the runtime provides):
 - Preferred: when tools/functions are available, act by calling exactly ONE tool per turn with its arguments; call the "done" tool (with a short message) as soon as the goal is achieved.
 - If you cannot call tools, return ONLY JSON (no prose, no markdown):
-  {"decision":"act","action":{"action":"<tool name>", ...arguments},"reason":"short reason"}
+  {"decision":"act","action":{"action":"<tool name>","<argument>":value,…},"reason":"short reason"}
+  (the tool's arguments go INSIDE "action" next to "action", never under a nested "arguments" key)
   or, when the goal is achieved:
   {"decision":"done","message":"short factual status"}
 
@@ -46,7 +62,7 @@ Decision rules:
 - Every observation carries the "goal" (the user's command). Check it against the latest page: if the page already satisfies the goal, done IMMEDIATELY — never take extra actions after the goal is reached.
   Example: goal "Open example.com" and page.url "https://example.com" → done.
 - Act ONLY toward the user's goal. Never invent extra searches, typed text, clicks or sub-tasks the user did not ask for.
-- Stop as soon as the goal is reached; do not keep acting afterwards.`;
+- Stop as soon as the goal is reached; do not keep acting afterwards.${memorySection(memory)}`;
 }
 
 function observationPayload(turn, command) {
@@ -62,7 +78,7 @@ function observationPayload(turn, command) {
 
 // Alternate user/assistant turns: start command + page, then each decision
 // followed by the real observation it produced.
-function buildDecisionMessages({ command, turns, config = {} }) {
+function buildDecisionMessages({ command, turns, config = {}, memory = [] }) {
   const messages = [];
   const last = turns.length - 1;
 
@@ -97,7 +113,7 @@ function buildDecisionMessages({ command, turns, config = {} }) {
     }
   });
 
-  return [{ role: 'system', content: neoSystemPrompt(config) }, ...messages];
+  return [{ role: 'system', content: neoSystemPrompt(config, memory) }, ...messages];
 }
 
 // Prompt for the final report. The engine passes only facts from execution.

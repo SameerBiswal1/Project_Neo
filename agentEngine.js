@@ -91,6 +91,7 @@ async function runAgentCommand(command, {
   shouldStop = () => false,
   isPaused = async () => {},
   approveAction = null,
+  memory = [],
 } = {}) {
   if (shouldStop()) throw new StopError();
   const config = ai.getConfig();
@@ -142,7 +143,7 @@ async function runAgentCommand(command, {
     }
 
     emit({ type: 'status', label: `Thinking — step ${i + 1} of ${maxIterations}…` });
-    const messages = promptManager.buildDecisionMessages({ command, turns, config });
+    const messages = promptManager.buildDecisionMessages({ command, turns, config, memory });
 
     let decision;
     try {

@@ -245,7 +245,16 @@ function parsedToDecision(parsed) {
     }
     const action = parsed.action || (Array.isArray(parsed.actions) ? parsed.actions[0] : null);
     if (action && typeof action === 'object' && !Array.isArray(action)) {
-      return { decision: 'act', action, reason: String(parsed.reason || '').slice(0, 300) };
+      // Models sometimes nest the tool arguments under "arguments"/"args"
+      // ({action:"search", arguments:{query:…}}) — unwrap so the validator
+      // sees the real fields.
+      const nested = action.arguments && typeof action.arguments === 'object' && !Array.isArray(action.arguments)
+        ? action.arguments
+        : (action.args && typeof action.args === 'object' && !Array.isArray(action.args) ? action.args : null);
+      const merged = nested ? { ...action, ...nested } : { ...action };
+      delete merged.arguments;
+      delete merged.args;
+      return { decision: 'act', action: merged, reason: String(parsed.reason || '').slice(0, 300) };
     }
   }
   return null;

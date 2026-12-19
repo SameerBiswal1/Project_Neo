@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { io } from 'socket.io-client'
 
 const STORAGE_KEY = 'neo.chats.v1'
 
 const DEFAULT_PROVIDERS = [
   { id: 'ollama', label: 'Ollama (Local)', defaultBaseUrl: 'http://localhost:11434', defaultModel: 'qwen2.5:7b', requiresApiKey: false },
-  { id: 'openai', label: 'OpenAI-compatible', defaultBaseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', requiresApiKey: false },
+  { id: 'openai', label: 'OpenAI', defaultBaseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', requiresApiKey: false },
+  { id: 'openaicompatible', label: 'OpenAI-compatible (custom)', defaultBaseUrl: '', defaultModel: 'gpt-4o-mini', requiresApiKey: false },
   { id: 'anthropic', label: 'Anthropic (Claude)', defaultBaseUrl: 'https://api.anthropic.com', defaultModel: 'claude-3-5-sonnet-latest', requiresApiKey: true },
   { id: 'gemini', label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', defaultModel: 'gemini-2.0-flash', requiresApiKey: true },
 ]
@@ -167,6 +169,25 @@ function makeTitle(text) {
   return clean.length > 42 ? `${clean.slice(0, 42).trimEnd()}…` : clean
 }
 
+function formatTime(at) {
+  try {
+    return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  } catch {
+    return ''
+  }
+}
+
+const TASK_STATUS_DOT = {
+  completed: 'bg-neutral-200',
+  failed: 'bg-neutral-500',
+  cancelled: 'bg-neutral-700',
+  running: 'bg-white animate-pulse',
+  waiting_approval: 'bg-white animate-pulse',
+  paused: 'bg-neutral-400',
+  planning: 'bg-white animate-pulse',
+  pending: 'bg-neutral-600',
+}
+
 async function copyToClipboard(text) {
   try {
     if (navigator.clipboard?.writeText) {
@@ -202,7 +223,7 @@ function patchMessage(chats, chatId, messageId, updater) {
   })
 }
 
-function MessageRow({ message }) {
+function MessageRow({ message, controls = null }) {
   const [copied, setCopied] = useState(false)
 
   async function copyText() {
@@ -276,6 +297,112 @@ function MessageRow({ message }) {
             <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-neutral-700 border-t-white" />
             Running command…
           </p>
+        )}
+
+        {message.paused && message.running && (
+          <p className="text-[13px] text-neutral-400">Paused — the agent stops between steps until resumed.</p>
+        )}
+
+        {controls?.running && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={controls.paused ? controls.onResume : controls.onPause}
+              className="rounded-lg border border-neutral-800 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-600 hover:text-white"
+            >
+              {controls.paused ? 'Resume' : 'Pause'}
+            </button>
+            <button
+              type="button"
+              onClick={controls.onStop}
+              disabled={controls.stopping}
+              className="rounded-lg border border-neutral-800 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-600 hover:text-white disabled:opacity-50"
+            >
+              {controls.stopping ? 'Stopping…' : 'Stop'}
+            </button>
+            <button
+              type="button"
+              onClick={controls.onTogglePreview}
+              className={`rounded-lg border px-3 py-1.5 text-[12px] transition ${
+                controls.previewOn
+                  ? 'border-neutral-500 bg-neutral-800 text-white'
+                  : 'border-neutral-800 text-neutral-300 hover:border-neutral-600 hover:text-white'
+              }`}
+            >
+              {controls.previewOn ? 'Hide preview' : 'Live preview'}
+            </button>
+          </div>
+        )}
+
+        {controls?.previewOn && (
+          <div className="overflow-hidden rounded-xl border border-neutral-800">
+            {controls.previewUrl ? (
+              <img
+                src={controls.previewUrl}
+                alt="Live browser preview"
+                className="max-h-[420px] w-full object-contain object-top bg-black"
+              />
+            ) : (
+              <p className="px-3 py-4 text-[13px] text-neutral-500">
+                {controls.previewError || 'Taking preview…'}
+              </p>
+            )}
+          </div>
+        )}
+
+        {controls?.approval && (
+          <div className="space-y-2 rounded-xl border border-neutral-600 bg-neutral-900/80 px-4 py-3">
+            <p className="text-[13px] font-medium text-white">
+              Confirmation needed: {controls.approval.label || 'sensitive action'}
+            </p>
+            {controls.approval.action && (
+              <p className="break-all text-[12px] text-neutral-500">
+                {JSON.stringify(controls.approval.action)}
+              </p>
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={controls.onApprove}
+                className="rounded-lg bg-white px-3 py-1.5 text-[12px] font-medium text-black transition hover:bg-neutral-200"
+              >
+                Approve
+              </button>
+              <button
+                type="button"
+                onClick={controls.onDecline}
+                className="rounded-lg border border-neutral-700 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-500 hover:text-white"
+              >
+                Decline
+              </button>
+            </div>
+          </div>
+        )}
+
+        {(message.timeline || []).length > 0 && (
+          <div className="rounded-xl border border-neutral-800 bg-neutral-950/70 px-3.5 py-2.5">
+            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Activity</p>
+            <ul className="max-h-56 space-y-1 overflow-y-auto">
+              {message.timeline.map((event, index) => (
+                <li key={`${event.at}-${index}`} className="flex gap-2.5 text-[12px] leading-5">
+                  <span className="shrink-0 tabular-nums text-neutral-600">{formatTime(event.at)}</span>
+                  <span
+                    className={
+                      event.type === 'error'
+                        ? 'text-neutral-400'
+                        : event.type === 'approval'
+                          ? 'text-white'
+                          : event.type === 'result'
+                            ? 'text-neutral-300'
+                            : 'text-neutral-500'
+                    }
+                  >
+                    {event.label}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         {message.screenshot && (
@@ -381,12 +508,24 @@ export default function App() {
   const [aiTest, setAiTest] = useState('')
   const [testing, setTesting] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const [serverState, setServerState] = useState(null)
+  const [taskHistory, setTaskHistory] = useState([])
+  const [previewOn, setPreviewOn] = useState(false)
+  const [previewUrl, setPreviewUrl] = useState('')
+  const [previewError, setPreviewError] = useState('')
   const inputRef = useRef(null)
   const endRef = useRef(null)
   const progressSigRef = useRef('')
+  const activeRunRef = useRef(null)
   const resizeStartRef = useRef({ x: 0, width: 288 })
   const recognitionRef = useRef(null)
   const voiceBaseRef = useRef('')
+
+  // Follow the active run for socket callbacks (the effect below must not
+  // reconnect on every run).
+  useEffect(() => {
+    activeRunRef.current = activeRun
+  }, [activeRun])
 
   // Persist chat history in this browser.
   useEffect(() => {
@@ -426,6 +565,86 @@ export default function App() {
   }, [activeRun])
 
   useEffect(() => () => recognitionRef.current?.abort(), [])
+
+  // Live updates over Socket.IO: steps, activity events, approval requests
+  // and task history arrive in real time (polling below stays as fallback).
+  useEffect(() => {
+    const socket = io({ transports: ['websocket', 'polling'] })
+
+    socket.on('neo:state', (state) => {
+      setServerState(state)
+      if (Array.isArray(state.history)) setTaskHistory(state.history)
+      const run = activeRunRef.current
+      if (!run) return
+      const approvalLabel = state.approval?.label || ''
+      const sig = `${(state.steps || []).length}:${state.currentIndex}:${approvalLabel}:${state.paused ? 1 : 0}`
+      if (sig === progressSigRef.current) return
+      progressSigRef.current = sig
+      setChats((prev) =>
+        patchMessage(prev, run.chatId, run.messageId, (message) => ({
+          ...message,
+          steps: state.steps || message.steps,
+          currentIndex: state.currentIndex ?? message.currentIndex,
+          paused: Boolean(state.paused),
+          approval: state.approval || null,
+        }))
+      )
+    })
+
+    socket.on('neo:event', (event) => {
+      const run = activeRunRef.current
+      if (!run) return
+      setChats((prev) =>
+        patchMessage(prev, run.chatId, run.messageId, (message) => ({
+          ...message,
+          timeline: [...(message.timeline || []), event].slice(-80),
+        }))
+      )
+    })
+
+    return () => {
+      socket.close()
+    }
+  }, [])
+
+  // Load task history once (the socket keeps it fresh afterwards).
+  useEffect(() => {
+    ;(async () => {
+      try {
+        const data = await (await fetch('/api/tasks')).json()
+        if (Array.isArray(data.history)) setTaskHistory(data.history)
+      } catch {
+        // The server may not be running yet.
+      }
+    })()
+  }, [])
+
+  // Live browser preview: screenshots are taken only while the user has the
+  // preview switched on (product rule: screenshots on request only).
+  useEffect(() => {
+    if (!previewOn || !activeRun) return undefined
+    let alive = true
+    const tick = async () => {
+      try {
+        const data = await (await fetch('/api/preview')).json()
+        if (!alive) return
+        if (data.ok) {
+          setPreviewUrl(data.url)
+          setPreviewError('')
+        } else {
+          setPreviewError(data.error || 'Preview unavailable.')
+        }
+      } catch {
+        if (alive) setPreviewError('Preview unavailable.')
+      }
+    }
+    tick()
+    const timer = setInterval(tick, 2500)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [previewOn, activeRun])
 
   // While a run is active, follow the live steps reported by the server.
   useEffect(() => {
@@ -501,6 +720,9 @@ export default function App() {
       answer: '',
       links: [],
       mode: 'ai',
+      timeline: [],
+      paused: false,
+      approval: null,
       createdAt: now,
     }
 
@@ -517,6 +739,9 @@ export default function App() {
     setActiveChatId(chatId)
     setInput('')
     setModelOpen(false)
+    setPreviewOn(false)
+    setPreviewUrl('')
+    setPreviewError('')
     progressSigRef.current = ''
     setActiveRun({ chatId, messageId: replyId })
 
@@ -532,14 +757,21 @@ export default function App() {
       } catch {
         throw new Error('Cannot reach the Neo server on port 3001. Start it with "npm run server" (or run "npm run dev" to start both server and UI).')
       }
-      if (!data.ok) throw new Error(data.error || 'The command failed.')
+      if (!data.ok) {
+        const failure = new Error(data.error || 'The command failed.')
+        failure.data = data
+        throw failure
+      }
 
       const finalSteps = data.steps || []
       setChats((prev) =>
         patchMessage(prev, chatId, replyId, (message) => ({
           ...message,
           running: false,
+          paused: false,
+          approval: null,
           steps: finalSteps,
+          timeline: data.timeline?.length ? data.timeline : message.timeline,
           currentIndex: -1,
           completed: finalSteps.length,
           title: data.title || '',
@@ -552,10 +784,15 @@ export default function App() {
         }))
       )
     } catch (error) {
+      const data = error.data
       setChats((prev) =>
         patchMessage(prev, chatId, replyId, (message) => ({
           ...message,
           running: false,
+          paused: false,
+          approval: null,
+          steps: data?.steps?.length ? data.steps : message.steps,
+          timeline: data?.timeline?.length ? data.timeline : message.timeline,
           currentIndex: -1,
           completed: Math.max(message.currentIndex, 0),
           error: error.message || 'The command failed.',
@@ -702,6 +939,46 @@ export default function App() {
       // The run will finish on its own if the server is unreachable.
     }
   }
+
+  async function postJson(url, body) {
+    try {
+      await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {}),
+      })
+    } catch {
+      // The server will keep running the task; controls retry on next click.
+    }
+  }
+
+  async function togglePreview() {
+    if (previewOn) {
+      setPreviewOn(false)
+      return
+    }
+    setPreviewUrl('')
+    setPreviewError('')
+    setPreviewOn(true)
+  }
+
+  const runControls = activeRun
+    ? {
+        running: true,
+        paused: Boolean(serverState?.paused),
+        stopping,
+        approval: serverState?.approval || null,
+        previewOn,
+        previewUrl,
+        previewError,
+        onPause: () => postJson('/api/pause'),
+        onResume: () => postJson('/api/resume'),
+        onStop: stopRun,
+        onApprove: () => postJson('/api/approve', { verdict: 'approved' }),
+        onDecline: () => postJson('/api/approve', { verdict: 'rejected' }),
+        onTogglePreview: togglePreview,
+      }
+    : null
 
   // Experimental: Web Speech API dictation. Speech is inserted into the draft.
   function toggleVoice() {
@@ -967,8 +1244,7 @@ export default function App() {
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">
           {orderedChats.length === 0 ? (
             <p className="px-2.5 py-2 text-xs text-neutral-600">No chats yet.</p>
-          ) : (
-            <ul className="space-y-0.5">
+          ) : (            <ul className="space-y-0.5">
               {orderedChats.map((chat) => {
                 const isActive = chat.id === activeChatId
                 const isEditing = chat.id === editingId
@@ -1041,6 +1317,31 @@ export default function App() {
           )}
         </div>
 
+        {taskHistory.length > 0 && (
+          <>
+            <div className="px-2.5 pb-2 pt-4 text-[10px] font-medium uppercase tracking-[0.16em] text-neutral-600">
+              Tasks
+            </div>
+            <ul className="space-y-0.5">
+              {taskHistory.slice(0, 8).map((task) => (
+                <li key={task.id}>
+                  <button
+                    type="button"
+                    onClick={() => setInput(task.command)}
+                    title={`${task.command} — ${task.status}`}
+                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-neutral-500 transition hover:bg-neutral-900 hover:text-neutral-300"
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${TASK_STATUS_DOT[task.status] || 'bg-neutral-700'}`}
+                    />
+                    <span className="truncate">{task.command}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+
         <p className="border-t border-neutral-900 px-2.5 pb-1 pt-3 text-[11px] text-neutral-600">
           Chat history is saved in this browser.
         </p>
@@ -1068,7 +1369,11 @@ export default function App() {
             <div className="flex-1 overflow-y-auto">
               <div className="mx-auto w-full max-w-3xl space-y-7 px-6 pb-6 pt-8">
                 {activeChat.messages.map((message) => (
-                  <MessageRow key={message.id} message={message} />
+                  <MessageRow
+                    key={message.id}
+                    message={message}
+                    controls={activeRun?.messageId === message.id ? runControls : null}
+                  />
                 ))}
                 <div ref={endRef} />
               </div>
