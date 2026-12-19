@@ -341,7 +341,7 @@ export default function App() {
   const [activeChatId, setActiveChatId] = useState(null)
   const [input, setInput] = useState('')
   const [activeRun, setActiveRun] = useState(null)
-  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(true)
   const [editingId, setEditingId] = useState(null)
   const [draftTitle, setDraftTitle] = useState('')
   const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -355,6 +355,8 @@ export default function App() {
   })
   const [resizing, setResizing] = useState(false)
   const [modelOpen, setModelOpen] = useState(false)
+  const [listening, setListening] = useState(false)
+  const [voiceNotice, setVoiceNotice] = useState('')
   const [aiConfig, setAiConfig] = useState({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b' })
   const [aiDraft, setAiDraft] = useState({ baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b' })
   const [aiTest, setAiTest] = useState('')
@@ -364,6 +366,8 @@ export default function App() {
   const endRef = useRef(null)
   const progressSigRef = useRef('')
   const resizeStartRef = useRef({ x: 0, width: 288 })
+  const recognitionRef = useRef(null)
+  const voiceBaseRef = useRef('')
 
   // Persist chat history in this browser.
   useEffect(() => {
@@ -399,6 +403,8 @@ export default function App() {
   useEffect(() => {
     if (!activeRun) setStopping(false)
   }, [activeRun])
+
+  useEffect(() => () => recognitionRef.current?.abort(), [])
 
   // While a run is active, follow the live steps reported by the server.
   useEffect(() => {
@@ -641,6 +647,58 @@ export default function App() {
     }
   }
 
+  // Experimental: Web Speech API dictation. Speech is inserted into the draft.
+  function toggleVoice() {
+    if (listening) {
+      recognitionRef.current?.stop()
+      return
+    }
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!SpeechRecognition) {
+      setVoiceNotice('Voice input is not supported in this browser. Chrome is recommended.')
+      return
+    }
+
+    const recognition = new SpeechRecognition()
+    recognition.lang = navigator.language || 'en-US'
+    recognition.interimResults = true
+    recognition.continuous = false
+    voiceBaseRef.current = input.trim()
+
+    recognition.onresult = (event) => {
+      let transcript = ''
+      for (let i = 0; i < event.results.length; i += 1) {
+        transcript += event.results[i][0].transcript
+      }
+      transcript = transcript.trim()
+      const base = voiceBaseRef.current
+      const joiner = base && !/[,.!?;]$/.test(base) ? ', ' : ' '
+      setInput(base ? `${base}${joiner}${transcript}` : transcript)
+    }
+    recognition.onerror = (event) => {
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        setVoiceNotice('Microphone access was denied. Allow it in your browser to use voice commands.')
+      } else if (event.error === 'no-speech') {
+        setVoiceNotice('No speech detected. Try again.')
+      } else {
+        setVoiceNotice(`Voice input error: ${event.error}`)
+      }
+    }
+    recognition.onend = () => {
+      setListening(false)
+      recognitionRef.current = null
+    }
+
+    recognitionRef.current = recognition
+    setVoiceNotice('')
+    try {
+      recognition.start()
+      setListening(true)
+    } catch {
+      setVoiceNotice('Voice input could not start. Try again.')
+    }
+  }
+
   const composer = (
     <div className="relative rounded-xl border border-neutral-800 bg-[#161616] px-4 py-3 shadow-[0_8px_32px_rgba(0,0,0,0.4)] focus-within:border-neutral-600">
       <div className="flex items-start gap-2.5">
@@ -663,10 +721,23 @@ export default function App() {
       </div>
 
       <div className="mt-2 flex items-center justify-between gap-3 pl-[22px]">
-        <div className="relative">
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setModelOpen((open) => !open)}
+            onClick={toggleVoice}
+            disabled={Boolean(activeRun)}
+            aria-label={listening ? 'Stop voice input' : 'Voice command (experimental)'}
+            title={listening ? 'Stop voice input' : 'Voice command (experimental)'}
+            className={`inline-flex items-center rounded-lg px-1.5 py-1 transition disabled:opacity-40 ${
+              listening ? 'bg-white text-black' : 'text-neutral-400 hover:bg-neutral-800 hover:text-white'
+            }`}
+          >
+            <Icon name="mic" className={`h-4 w-4 ${listening ? 'animate-pulse' : ''}`} />
+          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setModelOpen((open) => !open)}
             disabled={Boolean(activeRun)}
             aria-label="Selected AI model"
             title="Change AI model"
@@ -720,6 +791,7 @@ export default function App() {
               </div>
             </>
           )}
+          </div>
         </div>
 
         {activeRun ? (
@@ -745,11 +817,21 @@ export default function App() {
           </button>
         )}
       </div>
+      {voiceNotice && <p className="mt-2 px-0.5 text-[12px] text-neutral-500">{voiceNotice}</p>}
     </div>
   )
 
   return (
     <div className={`relative flex h-screen overflow-hidden bg-[#141414] text-neutral-100 ${resizing ? 'select-none' : ''}`}>
+      <button
+        type="button"
+        onClick={() => setSidebarOpen((open) => !open)}
+        aria-label={sidebarOpen ? 'Close chat history' : 'Open chat history'}
+        title={sidebarOpen ? 'Close chat history' : 'Open chat history'}
+        className="fixed left-3 top-3 z-50 flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-800 bg-[#111]/95 text-neutral-400 transition hover:border-neutral-600 hover:text-white"
+      >
+        <Icon name={sidebarOpen ? 'x' : 'menu'} className="h-5 w-5" />
+      </button>
       {sidebarOpen && (
         <>
           <div className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={() => setSidebarOpen(false)} />
@@ -757,18 +839,9 @@ export default function App() {
             className="relative z-40 flex shrink-0 flex-col border-r border-neutral-900 bg-[#0a0a0a] p-3"
             style={{ width: sidebarWidth }}
           >
-            <div className="border-b border-neutral-800/70 px-1 pb-3 pt-1">
-              <div className="flex items-center justify-between px-1">
+            <div className="border-b border-neutral-800/70 pb-3 pl-12 pr-1 pt-1">
+              <div className="flex items-center px-1">
                 <img src="/neo-logo.svg" alt="NEO" className="h-7 w-auto max-w-[80%] object-contain object-left" />
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen(false)}
-                  aria-label="Close chat history"
-                  title="Close chat history"
-                  className="rounded-lg p-1.5 text-neutral-500 transition hover:bg-neutral-800 hover:text-white"
-                >
-                  <Icon name="x" className="h-4 w-4" />
-                </button>
               </div>
           <button
             type="button"
@@ -883,15 +956,6 @@ export default function App() {
       )}
 
       <main className="relative flex min-w-0 flex-1 flex-col bg-[#141414]">
-        <button
-          type="button"
-          onClick={() => setSidebarOpen(true)}
-          aria-label="Open chat history"
-          title="Chat history"
-          className="absolute left-4 top-4 z-20 flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-800 bg-[#141414]/90 text-neutral-400 transition hover:border-neutral-600 hover:text-white"
-        >
-          <Icon name="menu" className="h-5 w-5" />
-        </button>
         {hasMessages ? (
           <>
             <div className="flex-1 overflow-y-auto">
