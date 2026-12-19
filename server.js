@@ -18,7 +18,7 @@ app.use(express.json({ limit: '64kb' }));
 let running = false;
 let steps = [];
 let currentIndex = -1;
-let mode = 'rules';
+let mode = 'ai';
 let stopRequested = false;
 
 app.get('/api/status', (req, res) => {
@@ -41,7 +41,8 @@ app.post('/api/run', async (req, res) => {
     return res.status(409).json({ ok: false, error: 'A command is already running.' });
   }
 
-  const requestedMode = req.body?.mode === 'ai' ? 'ai' : 'rules';
+  // AI is the default; rules remain available as an explicit fallback.
+  const requestedMode = req.body?.mode === 'rules' ? 'rules' : 'ai';
   running = true;
   steps = [];
   currentIndex = -1;

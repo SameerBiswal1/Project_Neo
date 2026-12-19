@@ -91,6 +91,11 @@ const ICONS = {
     </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
+  menu: (
+    <>
+      <path d="M4 6h16M4 12h16M4 18h16" />
+    </>
+  ),
   sparkle: (
     <>
       <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />
@@ -134,16 +139,6 @@ function Icon({ name, className = 'h-4 w-4', filled = false }) {
     </svg>
   )
 }
-
-const MORE_TOOLS = [
-  { id: 'click', label: 'Click on text', icon: 'pointer', empty: 'Click on ', append: 'click ' },
-  { id: 'type', label: 'Type into field', icon: 'pencil', empty: 'Type "hello" into the search box', append: 'type ' },
-  { id: 'read', label: 'Read page', icon: 'eye', empty: 'Read the page', append: 'read the page' },
-  { id: 'back', label: 'Go back', icon: 'arrowLeft', empty: 'Go back', append: 'go back' },
-  { id: 'scroll', label: 'Scroll down', icon: 'scroll', empty: 'Scroll down', append: 'scroll down' },
-  { id: 'wait', label: 'Wait 2 seconds', icon: 'clock', empty: 'Wait 2 seconds', append: 'wait 2 seconds' },
-  { id: 'close', label: 'Close task tab', icon: 'x', empty: 'Close tab', append: 'close tab' },
-]
 
 function loadChats() {
   try {
@@ -346,7 +341,7 @@ export default function App() {
   const [activeChatId, setActiveChatId] = useState(null)
   const [input, setInput] = useState('')
   const [activeRun, setActiveRun] = useState(null)
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(false)
   const [editingId, setEditingId] = useState(null)
   const [draftTitle, setDraftTitle] = useState('')
   const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -359,16 +354,7 @@ export default function App() {
     return 288
   })
   const [resizing, setResizing] = useState(false)
-  const [listening, setListening] = useState(false)
-  const [voiceNotice, setVoiceNotice] = useState('')
-  const [mode, setMode] = useState(() => {
-    try {
-      return localStorage.getItem('neo.mode') === 'ai' ? 'ai' : 'rules'
-    } catch {
-      return 'rules'
-    }
-  })
-  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [modelOpen, setModelOpen] = useState(false)
   const [aiConfig, setAiConfig] = useState({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b' })
   const [aiDraft, setAiDraft] = useState({ baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b' })
   const [aiTest, setAiTest] = useState('')
@@ -378,8 +364,6 @@ export default function App() {
   const endRef = useRef(null)
   const progressSigRef = useRef('')
   const resizeStartRef = useRef({ x: 0, width: 288 })
-  const recognitionRef = useRef(null)
-  const voiceBaseRef = useRef('')
 
   // Persist chat history in this browser.
   useEffect(() => {
@@ -399,14 +383,6 @@ export default function App() {
   }, [sidebarWidth])
 
   useEffect(() => {
-    try {
-      localStorage.setItem('neo.mode', mode)
-    } catch {
-      // Storage unavailable.
-    }
-  }, [mode])
-
-  useEffect(() => {
     ;(async () => {
       try {
         const config = await (await fetch('/api/ai/config')).json()
@@ -423,8 +399,6 @@ export default function App() {
   useEffect(() => {
     if (!activeRun) setStopping(false)
   }, [activeRun])
-
-  useEffect(() => () => recognitionRef.current?.abort(), [])
 
   // While a run is active, follow the live steps reported by the server.
   useEffect(() => {
@@ -499,7 +473,7 @@ export default function App() {
       content: '',
       answer: '',
       links: [],
-      mode,
+      mode: 'ai',
       createdAt: now,
     }
 
@@ -515,7 +489,7 @@ export default function App() {
     })
     setActiveChatId(chatId)
     setInput('')
-    setMenuOpen(false)
+    setModelOpen(false)
     progressSigRef.current = ''
     setActiveRun({ chatId, messageId: replyId })
 
@@ -523,7 +497,7 @@ export default function App() {
       const res = await fetch('/api/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: text, mode }),
+        body: JSON.stringify({ command: text, mode: 'ai' }),
       })
       let data
       try {
@@ -547,7 +521,7 @@ export default function App() {
           content: data.content || '',
           answer: data.answer || '',
           links: data.links || [],
-          mode: data.mode || mode,
+          mode: data.mode || 'ai',
         }))
       )
     } catch (error) {
@@ -566,16 +540,16 @@ export default function App() {
   }
 
   function selectChat(id) {
-    if (activeRun?.chatId !== id) setMenuOpen(false)
     setActiveChatId(id)
     setEditingId(null)
     setInput('')
+    setSidebarOpen(false)
   }
 
   function startNewChat() {
     setActiveChatId(null)
     setInput('')
-    setMenuOpen(false)
+    setSidebarOpen(false)
     setEditingId(null)
     inputRef.current?.focus()
   }
@@ -603,21 +577,6 @@ export default function App() {
     setEditingId(null)
   }
 
-  function addTool(tool) {
-    setInput((prev) => {
-      const base = prev.trim().replace(/[,\s]+$/, '')
-      return base ? `${base}, ${tool.append}` : tool.empty
-    })
-    setMenuOpen(false)
-    setTimeout(() => {
-      const el = inputRef.current
-      if (!el) return
-      el.focus()
-      const end = el.value.length
-      el.setSelectionRange(end, end)
-    }, 0)
-  }
-
   function startResize(event) {
     event.preventDefault()
     try {
@@ -637,13 +596,6 @@ export default function App() {
 
   function endResize() {
     setResizing(false)
-  }
-
-  function toggleMode() {
-    if (activeRun) return
-    setMode((current) => (current === 'ai' ? 'rules' : 'ai'))
-    setMenuOpen(false)
-    setSettingsOpen(false)
   }
 
   async function saveAiSettings() {
@@ -689,157 +641,46 @@ export default function App() {
     }
   }
 
-  // Experimental: Web Speech API dictation. The text stays editable until send.
-  function toggleVoice() {
-    if (listening) {
-      recognitionRef.current?.stop()
-      return
-    }
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
-    if (!SpeechRecognition) {
-      setVoiceNotice('Voice input is not supported in this browser. Chrome is recommended.')
-      return
-    }
-
-    const recognition = new SpeechRecognition()
-    recognition.lang = navigator.language || 'en-US'
-    recognition.interimResults = true
-    recognition.continuous = false
-    voiceBaseRef.current = input.trim()
-
-    recognition.onresult = (event) => {
-      let transcript = ''
-      for (let i = 0; i < event.results.length; i += 1) {
-        transcript += event.results[i][0].transcript
-      }
-      transcript = transcript.trim()
-      const base = voiceBaseRef.current
-      const joiner = base && !/[,.!?;]$/.test(base) ? ', ' : ' '
-      setInput(base ? `${base}${joiner}${transcript}` : transcript)
-    }
-    recognition.onerror = (event) => {
-      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        setVoiceNotice('Microphone access was denied. Allow it in your browser to use voice commands.')
-      } else if (event.error === 'no-speech') {
-        setVoiceNotice('No speech detected. Try again.')
-      } else {
-        setVoiceNotice(`Voice input error: ${event.error}`)
-      }
-    }
-    recognition.onend = () => {
-      setListening(false)
-      recognitionRef.current = null
-    }
-
-    recognitionRef.current = recognition
-    setVoiceNotice('')
-    try {
-      recognition.start()
-      setListening(true)
-    } catch {
-      setVoiceNotice('Voice input could not start. Try again.')
-    }
-  }
-
   const composer = (
-    <div className="rounded-[28px] border border-neutral-800 bg-[#1b1b1b] px-5 pb-3.5 pt-4 shadow-[0_12px_40px_rgba(0,0,0,0.45)]">
-      <textarea
-        ref={inputRef}
-        rows={1}
-        value={input}
-        onChange={(event) => setInput(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey) {
-            event.preventDefault()
-            send()
-          }
-        }}
-        placeholder="Ask anything..."
-        spellCheck={false}
-        className="block max-h-40 w-full resize-none overflow-y-auto bg-transparent text-[15px] leading-6 text-neutral-100 outline-none placeholder:text-neutral-500"
-      />
+    <div className="relative rounded-xl border border-neutral-800 bg-[#161616] px-4 py-3 shadow-[0_8px_32px_rgba(0,0,0,0.4)] focus-within:border-neutral-600">
+      <div className="flex items-start gap-2.5">
+        <span className="mt-0.5 select-none text-[15px] leading-6 text-neutral-600">›</span>
+        <textarea
+          ref={inputRef}
+          rows={1}
+          value={input}
+          onChange={(event) => setInput(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault()
+              send()
+            }
+          }}
+          placeholder="Ask anything..."
+          spellCheck={false}
+          className="block max-h-40 w-full resize-none overflow-y-auto bg-transparent text-[15px] leading-6 text-neutral-100 outline-none placeholder:text-neutral-500"
+        />
+      </div>
 
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <div className="relative flex items-center gap-1">
+      <div className="mt-2 flex items-center justify-between gap-3 pl-[22px]">
+        <div className="relative">
           <button
             type="button"
-            onClick={() => setMenuOpen((open) => !open)}
+            onClick={() => setModelOpen((open) => !open)}
             disabled={Boolean(activeRun)}
-            aria-label="More actions"
-            className="inline-flex items-center rounded-lg px-2 py-1.5 text-neutral-300 transition hover:bg-neutral-800 hover:text-white disabled:opacity-40"
+            aria-label="Selected AI model"
+            title="Change AI model"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-800 px-2.5 py-1 text-[12px] text-neutral-400 transition hover:border-neutral-600 hover:text-neutral-200 disabled:opacity-40"
           >
-            <Icon name="dots" className="h-5 w-5" />
+            <Icon name="sparkle" className="h-3.5 w-3.5 shrink-0" />
+            <span className="max-w-[180px] truncate">{aiConfig.model}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={toggleVoice}
-            disabled={Boolean(activeRun)}
-            aria-label={listening ? 'Stop voice input' : 'Voice command (experimental)'}
-            title="Voice command (experimental)"
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] transition disabled:opacity-40 ${
-              listening
-                ? 'bg-white text-black'
-                : 'text-neutral-300 hover:bg-neutral-800 hover:text-white'
-            }`}
-          >
-            <Icon name="mic" className={`h-4 w-4 ${listening ? 'animate-pulse' : ''}`} />
-            {listening && <span>Listening…</span>}
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleMode}
-            disabled={Boolean(activeRun)}
-            aria-label={mode === 'ai' ? 'AI planner on, switch to rules' : 'Turn on AI planner'}
-            title={`Mode: ${mode === 'ai' ? `AI (${aiConfig.model})` : 'Rules'}`}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] transition disabled:opacity-40 ${
-              mode === 'ai'
-                ? 'bg-white text-black'
-                : 'text-neutral-300 hover:bg-neutral-800 hover:text-white'
-            }`}
-          >
-            <Icon name="sparkle" className="h-4 w-4" />
-            <span>AI</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSettingsOpen((open) => !open)}
-            disabled={Boolean(activeRun)}
-            aria-label="AI settings"
-            title="AI settings"
-            className="inline-flex items-center rounded-lg px-2 py-1.5 text-neutral-300 transition hover:bg-neutral-800 hover:text-white disabled:opacity-40"
-          >
-            <Icon name="settings" className="h-4 w-4" />
-          </button>
-
-          {menuOpen && (
+          {modelOpen && (
             <>
-              <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
-              <div className="absolute bottom-full left-0 z-20 mb-2 w-52 rounded-xl border border-neutral-800 bg-[#1b1b1b] p-1 shadow-2xl shadow-black/60">
-                {MORE_TOOLS.map((tool) => (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    onClick={() => addTool(tool)}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] text-neutral-300 transition hover:bg-neutral-800 hover:text-white"
-                  >
-                    <Icon name={tool.icon} className="h-4 w-4" />
-                    {tool.label}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-
-          {settingsOpen && (
-            <>
-              <div className="fixed inset-0 z-10" onClick={() => setSettingsOpen(false)} />
-              <div className="absolute bottom-full left-0 z-20 mb-2 w-80 rounded-xl border border-neutral-800 bg-[#1b1b1b] p-3 shadow-2xl shadow-black/60">
-                <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-neutral-500">
-                  Local AI · Ollama
-                </p>
+              <div className="fixed inset-0 z-10" onClick={() => setModelOpen(false)} />
+              <div className="absolute bottom-full left-0 z-20 mb-2 w-72 rounded-xl border border-neutral-800 bg-[#1b1b1b] p-3 shadow-2xl shadow-black/60">
+                <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Local AI · Ollama</p>
                 <label className="mb-2 block text-[12px] text-neutral-400">
                   Base URL
                   <input
@@ -861,7 +702,7 @@ export default function App() {
                 <div className="mt-3 flex gap-2">
                   <button
                     type="button"
-                    onClick={saveAiSettings}
+                    onClick={() => { saveAiSettings(); setModelOpen(false) }}
                     className="rounded-lg bg-white px-3 py-1.5 text-[12px] font-medium text-black transition hover:bg-neutral-200"
                   >
                     Save
@@ -872,7 +713,7 @@ export default function App() {
                     disabled={testing}
                     className="rounded-lg border border-neutral-800 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-600 hover:text-white disabled:opacity-50"
                   >
-                    {testing ? 'Testing…' : 'Test connection'}
+                    {testing ? 'Testing…' : 'Test'}
                   </button>
                 </div>
                 {aiTest && <p className="mt-2 break-words text-[12px] leading-5 text-neutral-500">{aiTest}</p>}
@@ -881,51 +722,54 @@ export default function App() {
           )}
         </div>
 
-        <div className="flex items-center gap-3">
-          <span className="h-8 w-px bg-neutral-700" aria-hidden="true" />
-          {activeRun ? (
-            <button
-              type="button"
-              onClick={stopRun}
-              disabled={stopping}
-              aria-label="Stop command"
-              title="Stop command"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-700 text-white transition hover:bg-neutral-600 disabled:opacity-50"
-            >
-              <Icon name="stop" className="h-4 w-4" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={send}
-              disabled={!input.trim()}
-              aria-label="Send command"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-black transition hover:bg-neutral-200 disabled:cursor-not-allowed disabled:bg-neutral-700 disabled:text-neutral-400"
-            >
-              <Icon name="arrowUp" className="h-5 w-5" />
-            </button>
-          )}
-        </div>
+        {activeRun ? (
+          <button
+            type="button"
+            onClick={stopRun}
+            disabled={stopping}
+            aria-label="Stop command"
+            title="Stop command"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-700 text-white transition hover:bg-neutral-600 disabled:opacity-50"
+          >
+            <Icon name="stop" className="h-3.5 w-3.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={send}
+            disabled={!input.trim()}
+            aria-label="Send command"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-black transition hover:bg-neutral-200 disabled:cursor-not-allowed disabled:bg-neutral-700 disabled:text-neutral-400"
+          >
+            <Icon name="arrowUp" className="h-4 w-4" />
+          </button>
+        )}
       </div>
-
-      {(voiceNotice || (mode === 'ai' && !activeRun)) && (
-        <p className="mt-2 px-1 text-[12px] text-neutral-500">
-          {voiceNotice || `AI planner: ${aiConfig.model}. The model proposes actions; Neo validates and runs them.`}
-        </p>
-      )}
     </div>
   )
 
   return (
-    <div className={`flex h-screen overflow-hidden bg-[#141414] text-neutral-100 ${resizing ? 'select-none' : ''}`}>
-      <aside
-        className="relative flex shrink-0 flex-col border-r border-neutral-900 bg-[#0a0a0a] p-3"
-        style={{ width: sidebarWidth }}
-      >
-        <div className="border-b border-neutral-800/70 px-1 pb-3 pt-1">
-          <div className="flex items-center px-1">
-            <img src="/neo-logo.svg" alt="NEO" className="h-7 w-auto max-w-[80%] object-contain object-left" />
-          </div>
+    <div className={`relative flex h-screen overflow-hidden bg-[#141414] text-neutral-100 ${resizing ? 'select-none' : ''}`}>
+      {sidebarOpen && (
+        <>
+          <div className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={() => setSidebarOpen(false)} />
+          <aside
+            className="relative z-40 flex shrink-0 flex-col border-r border-neutral-900 bg-[#0a0a0a] p-3"
+            style={{ width: sidebarWidth }}
+          >
+            <div className="border-b border-neutral-800/70 px-1 pb-3 pt-1">
+              <div className="flex items-center justify-between px-1">
+                <img src="/neo-logo.svg" alt="NEO" className="h-7 w-auto max-w-[80%] object-contain object-left" />
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(false)}
+                  aria-label="Close chat history"
+                  title="Close chat history"
+                  className="rounded-lg p-1.5 text-neutral-500 transition hover:bg-neutral-800 hover:text-white"
+                >
+                  <Icon name="x" className="h-4 w-4" />
+                </button>
+              </div>
           <button
             type="button"
             onClick={startNewChat}
@@ -1034,9 +878,20 @@ export default function App() {
             resizing ? 'bg-neutral-600' : 'bg-transparent hover:bg-neutral-700/60'
           }`}
         />
-      </aside>
+          </aside>
+        </>
+      )}
 
-      <main className="flex min-w-0 flex-1 flex-col bg-[#141414]">
+      <main className="relative flex min-w-0 flex-1 flex-col bg-[#141414]">
+        <button
+          type="button"
+          onClick={() => setSidebarOpen(true)}
+          aria-label="Open chat history"
+          title="Chat history"
+          className="absolute left-4 top-4 z-20 flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-800 bg-[#141414]/90 text-neutral-400 transition hover:border-neutral-600 hover:text-white"
+        >
+          <Icon name="menu" className="h-5 w-5" />
+        </button>
         {hasMessages ? (
           <>
             <div className="flex-1 overflow-y-auto">
