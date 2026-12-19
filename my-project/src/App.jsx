@@ -2,6 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 const STORAGE_KEY = 'neo.chats.v1'
 
+const DEFAULT_PROVIDERS = [
+  { id: 'ollama', label: 'Ollama (Local)', defaultBaseUrl: 'http://localhost:11434', defaultModel: 'qwen2.5:7b', requiresApiKey: false },
+  { id: 'openai', label: 'OpenAI-compatible', defaultBaseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', requiresApiKey: false },
+  { id: 'anthropic', label: 'Anthropic (Claude)', defaultBaseUrl: 'https://api.anthropic.com', defaultModel: 'claude-3-5-sonnet-latest', requiresApiKey: true },
+  { id: 'gemini', label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', defaultModel: 'gemini-2.0-flash', requiresApiKey: true },
+]
+
 const ICONS = {
   edit: (
     <>
@@ -229,8 +236,12 @@ function MessageRow({ message }) {
 
   return (
     <div className="flex gap-3">
-      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-neutral-800 bg-neutral-900 text-neutral-300">
-        <Icon name="sparkle" className="h-4 w-4" />
+      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-neutral-800 via-neutral-900 to-black ring-1 ring-white/15">
+        <svg viewBox="0 0 24 24" className="h-4 w-4 text-white" fill="none" aria-hidden="true">
+          <ellipse cx="12" cy="12" rx="9" ry="4.2" transform="rotate(-32 12 12)" stroke="currentColor" strokeOpacity="0.45" strokeWidth="1.4" />
+          <path d="M12 7.2 15.2 12 12 16.8 8.8 12Z" fill="currentColor" className={message.running ? 'animate-pulse' : ''} />
+          <circle cx="19.3" cy="7.4" r="1.4" fill="currentColor" />
+        </svg>
       </div>
       <div className="min-w-0 flex-1 space-y-3">
         {steps.length > 0 && (
@@ -357,8 +368,16 @@ export default function App() {
   const [modelOpen, setModelOpen] = useState(false)
   const [listening, setListening] = useState(false)
   const [voiceNotice, setVoiceNotice] = useState('')
-  const [aiConfig, setAiConfig] = useState({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b' })
-  const [aiDraft, setAiDraft] = useState({ baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b' })
+  const [aiConfig, setAiConfig] = useState({
+    provider: 'ollama',
+    baseUrl: 'http://localhost:11434',
+    model: 'qwen2.5:7b',
+    hasApiKey: false,
+    apiKeySource: 'none',
+    providers: DEFAULT_PROVIDERS,
+  })
+  const [aiDraft, setAiDraft] = useState({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b', apiKey: '' })
+  const [aiModels, setAiModels] = useState([])
   const [aiTest, setAiTest] = useState('')
   const [testing, setTesting] = useState(false)
   const [stopping, setStopping] = useState(false)
@@ -386,14 +405,16 @@ export default function App() {
     }
   }, [sidebarWidth])
 
+  function applyAiConfig(config) {
+    setAiConfig({ ...config, providers: config.providers?.length ? config.providers : DEFAULT_PROVIDERS })
+    setAiDraft({ provider: config.provider || 'ollama', baseUrl: config.baseUrl, model: config.model, apiKey: '' })
+  }
+
   useEffect(() => {
     ;(async () => {
       try {
         const config = await (await fetch('/api/ai/config')).json()
-        if (config.baseUrl) {
-          setAiConfig(config)
-          setAiDraft({ baseUrl: config.baseUrl, model: config.model })
-        }
+        if (config.baseUrl) applyAiConfig(config)
       } catch {
         // The server may not be running yet.
       }
@@ -549,14 +570,15 @@ export default function App() {
     setActiveChatId(id)
     setEditingId(null)
     setInput('')
+    setModelOpen(false)
     setSidebarOpen(false)
   }
 
   function startNewChat() {
     setActiveChatId(null)
     setInput('')
-    setSidebarOpen(false)
     setEditingId(null)
+    setModelOpen(false)
     inputRef.current?.focus()
   }
 
@@ -604,22 +626,42 @@ export default function App() {
     setResizing(false)
   }
 
-  async function saveAiSettings() {
+  function changeAiProvider(nextProvider) {
+    const meta = (aiConfig.providers || []).find((p) => p.id === nextProvider)
+    setAiDraft({
+      provider: nextProvider,
+      baseUrl: meta?.defaultBaseUrl || '',
+      model: meta?.defaultModel || '',
+      apiKey: '',
+    })
+    setAiModels([])
+    setAiTest('')
+  }
+
+  async function saveAiSettings(extra = {}) {
     try {
+      const payload = {
+        provider: aiDraft.provider,
+        baseUrl: aiDraft.baseUrl,
+        model: aiDraft.model,
+        ...extra,
+      }
+      if (aiDraft.apiKey.trim()) payload.apiKey = aiDraft.apiKey.trim()
       const config = await (await fetch('/api/ai/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(aiDraft),
+        body: JSON.stringify(payload),
       })).json()
       if (config.baseUrl) {
-        setAiConfig(config)
-        setAiDraft({ baseUrl: config.baseUrl, model: config.model })
+        applyAiConfig(config)
         setAiTest('Saved.')
-      } else {
-        setAiTest(config.error || 'Could not save settings.')
+        return true
       }
+      setAiTest(config.error || 'Could not save settings.')
+      return false
     } catch {
       setAiTest('Could not reach the Neo server.')
+      return false
     }
   }
 
@@ -627,10 +669,24 @@ export default function App() {
     setTesting(true)
     setAiTest('Connecting…')
     try {
-      const result = await (await fetch('/api/ai/test', { method: 'POST' })).json()
-      setAiTest(result.ok
-        ? `Connected. Models: ${(result.models || []).slice(0, 6).join(', ') || 'none found'}`
-        : `Error: ${result.error || 'Could not connect.'}`)
+      const payload = {
+        provider: aiDraft.provider,
+        baseUrl: aiDraft.baseUrl,
+        model: aiDraft.model,
+      }
+      if (aiDraft.apiKey.trim()) payload.apiKey = aiDraft.apiKey.trim()
+      const result = await (await fetch('/api/ai/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })).json()
+      if (result.ok) {
+        setAiModels(result.models || [])
+        setAiTest(`Connected. Models: ${(result.models || []).slice(0, 6).join(', ') || 'none found'}`)
+      } else {
+        setAiModels([])
+        setAiTest(`Error: ${result.error || 'Could not connect.'}`)
+      }
     } catch {
       setAiTest('Could not reach the Neo server.')
     } finally {
@@ -747,50 +803,100 @@ export default function App() {
             <span className="max-w-[180px] truncate">{aiConfig.model}</span>
           </button>
 
-          {modelOpen && (
-            <>
-              <div className="fixed inset-0 z-10" onClick={() => setModelOpen(false)} />
-              <div className="absolute bottom-full left-0 z-20 mb-2 w-72 rounded-xl border border-neutral-800 bg-[#1b1b1b] p-3 shadow-2xl shadow-black/60">
-                <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Local AI · Ollama</p>
-                <label className="mb-2 block text-[12px] text-neutral-400">
-                  Base URL
-                  <input
-                    value={aiDraft.baseUrl}
-                    onChange={(event) => setAiDraft((draft) => ({ ...draft, baseUrl: event.target.value }))}
-                    spellCheck={false}
-                    className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none focus:border-neutral-600"
-                  />
-                </label>
-                <label className="block text-[12px] text-neutral-400">
-                  Model
-                  <input
-                    value={aiDraft.model}
-                    onChange={(event) => setAiDraft((draft) => ({ ...draft, model: event.target.value }))}
-                    spellCheck={false}
-                    className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none focus:border-neutral-600"
-                  />
-                </label>
-                <div className="mt-3 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => { saveAiSettings(); setModelOpen(false) }}
-                    className="rounded-lg bg-white px-3 py-1.5 text-[12px] font-medium text-black transition hover:bg-neutral-200"
-                  >
-                    Save
-                  </button>
-                  <button
-                    type="button"
-                    onClick={testAi}
-                    disabled={testing}
-                    className="rounded-lg border border-neutral-800 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-600 hover:text-white disabled:opacity-50"
-                  >
-                    {testing ? 'Testing…' : 'Test'}
-                  </button>
+          {modelOpen && (() => {
+            const providers = aiConfig.providers?.length ? aiConfig.providers : DEFAULT_PROVIDERS
+            const selectedMeta = providers.find((p) => p.id === aiDraft.provider) || providers[0]
+            const keyPlaceholder = selectedMeta?.hasApiKey
+              ? (selectedMeta.apiKeySource === 'env' ? 'Using env var (override…)' : 'Saved (enter to replace)')
+              : (selectedMeta?.requiresApiKey ? 'Paste API key' : 'Optional for local servers')
+            return (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setModelOpen(false)} />
+                <div className="absolute bottom-full left-0 z-20 mb-2 w-80 rounded-xl border border-neutral-800 bg-[#1b1b1b] p-3 shadow-2xl shadow-black/60">
+                  <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-neutral-500">AI provider</p>
+                  <label className="mb-2 block text-[12px] text-neutral-400">
+                    Provider
+                    <select
+                      value={aiDraft.provider}
+                      onChange={(event) => changeAiProvider(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none focus:border-neutral-600"
+                    >
+                      {providers.map((p) => (
+                        <option key={p.id} value={p.id}>{p.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="mb-2 block text-[12px] text-neutral-400">
+                    Base URL
+                    <input
+                      value={aiDraft.baseUrl}
+                      onChange={(event) => setAiDraft((draft) => ({ ...draft, baseUrl: event.target.value }))}
+                      spellCheck={false}
+                      className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none focus:border-neutral-600"
+                    />
+                  </label>
+                  <label className="mb-2 block text-[12px] text-neutral-400">
+                    Model
+                    <input
+                      list="neo-ai-models"
+                      value={aiDraft.model}
+                      onChange={(event) => setAiDraft((draft) => ({ ...draft, model: event.target.value }))}
+                      spellCheck={false}
+                      className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none focus:border-neutral-600"
+                    />
+                    {aiModels.length > 0 && (
+                      <datalist id="neo-ai-models">
+                        {aiModels.map((m) => <option key={m} value={m} />)}
+                      </datalist>
+                    )}
+                  </label>
+                  {aiDraft.provider !== 'ollama' && (
+                    <label className="block text-[12px] text-neutral-400">
+                      <span className="flex items-center justify-between">
+                        <span>API key</span>
+                        {selectedMeta?.apiKeySource === 'config' && (
+                          <button
+                            type="button"
+                            onClick={() => saveAiSettings({ apiKey: '', clearApiKey: true })}
+                            className="text-[11px] text-neutral-500 transition hover:text-neutral-200"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </span>
+                      <input
+                        type="password"
+                        value={aiDraft.apiKey}
+                        onChange={(event) => setAiDraft((draft) => ({ ...draft, apiKey: event.target.value }))}
+                        placeholder={keyPlaceholder}
+                        autoComplete="off"
+                        spellCheck={false}
+                        className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none placeholder:text-neutral-600 focus:border-neutral-600"
+                      />
+                    </label>
+                  )}
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => { if (await saveAiSettings()) setModelOpen(false) }}
+                      className="rounded-lg bg-white px-3 py-1.5 text-[12px] font-medium text-black transition hover:bg-neutral-200"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={testAi}
+                      disabled={testing}
+                      className="rounded-lg border border-neutral-800 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-600 hover:text-white disabled:opacity-50"
+                    >
+                      {testing ? 'Testing…' : 'Test'}
+                    </button>
+                  </div>
+                  {aiTest && <p className="mt-2 break-words text-[12px] leading-5 text-neutral-500">{aiTest}</p>}
                 </div>
-                {aiTest && <p className="mt-2 break-words text-[12px] leading-5 text-neutral-500">{aiTest}</p>}
-              </div>
-            </>
-          )}
+              </>
+            )
+          })()}
           </div>
         </div>
 

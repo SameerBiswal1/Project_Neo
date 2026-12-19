@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-18_
 
-Neo is a Windows desktop-style browser-task automation app: a plain-English command bar drives a **visible, persistent Chrome browser** through Playwright. Phases 1 and 2 are complete and pushed. Phase 3 (AI intelligence) is implemented and verified: a local Ollama model (`qwen2.5:7b`) proposes an allowlisted action plan, Neo validates it, and the existing Playwright controller executes it with limits, timeouts, retries and a stop button.
+Neo is a Windows desktop-style browser-task automation app: a plain-English command bar drives a **visible, persistent Chrome browser** through Playwright. Phases 1 and 2 are complete and pushed. Phase 3 (AI intelligence) is implemented and verified: an AI provider (local Ollama `qwen2.5:7b` by default; also OpenAI-compatible, Anthropic, Gemini) proposes an allowlisted action plan, Neo validates it, and the existing Playwright controller executes it with limits, timeouts, retries, stop, verification pauses and bounded replanning.
 
 ---
 
@@ -19,7 +19,9 @@ my-project/ (React 19 + Vite 8 + Tailwind v4 UI, http://localhost:5173 in dev)
 server.js (Express 5 API, http://localhost:3001)  ← mode: 'rules' | 'ai', stop flag, AI config
         │
         ├── rules: automation.js parseCommand(command) → validated internal actions
-        └── ai:    ai.js → Ollama qwen2.5:7b → aiPlan.js validatePlan() → allowed actions
+        └── ai:    ai.js (Ollama / OpenAI-compatible / Anthropic / Gemini)
+                      → aiPlan.js validatePlan() → allowed actions
+                      → DOM snapshot + bounded replanning on failure
         │
         ▼
 automation.js  ── shared runActions executor (onStep, stop checks, timeouts, retries)
@@ -132,8 +134,8 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
 - Project text uses a ChatGPT-like system UI font stack (`ui-sans-serif`, `-apple-system`, `Segoe UI`, ...); no external font download.
 
 ### Phase 3 — AI intelligence (implemented & verified)
-- **Provider:** local Ollama (first and only provider so far), default `http://localhost:11434`, default model **`qwen2.5:7b`** (installed and verified); other installed models can be selected from the UI settings.
-- **`ai.js`**: config load/save (`neo-ai-config.json`, gitignored; env overrides `NEO_AI_BASE_URL` / `NEO_AI_MODEL`), `/api/chat` client with JSON mode for planning, robust JSON extraction (handles fences/prose), plan prompt, final-answer prompt, connection test (`/api/tags`), per-request AbortController timeout + stop watcher.
+- **Providers (multi-provider, pluggable):** `ollama` (default `http://localhost:11434`, `qwen2.5:7b`), `openai` (OpenAI-compatible `https://api.openai.com/v1`, `gpt-4o-mini`, retries once without `response_format: json_object` on HTTP 400), `anthropic` (`https://api.anthropic.com`, `claude-3-5-sonnet-latest`, `/v1/messages` + `x-api-key`), `gemini` (`https://generativelanguage.googleapis.com/v1beta`, `gemini-2.0-flash`, `x-goog-api-key` header — key never in the URL). Keys are stored per provider in gitignored `neo-ai-config.json` or read from `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` / `NEO_AI_API_KEY`. Raw keys are never returned by the API — only `hasApiKey` and `apiKeySource` (`config` | `env` | `none`).
+- **`ai.js`**: `ADAPTERS` map (`chat` + `test` per provider) with shared `fetchJson()` / `splitSystem()` helpers; config load/save with per-provider defaults and env overrides (`NEO_AI_PROVIDER`, `NEO_AI_BASE_URL`, `NEO_AI_MODEL` plus provider key envs), robust JSON extraction (fences/prose), planner + final-answer prompts, `planCommand(command, { snapshot })` and `replanCommand(command, failure, opts)` — both validated by `aiPlan.js`. Per-request AbortController timeout + stop watcher.
 - **`aiPlan.js` — allowlist.** Only these actions can ever execute: `navigate`, `search`, `openResult`, `click`, `type`, `press`, `scroll`, `read`, `screenshot`, `back`, `wait`. Validation rejects:
   - any code-like field (`code`, `script`, `eval`, `shell`, `command`, `path`, …) — explicitly blocks arbitrary JS/shell execution;
   - unknown actions/keys/directions; non-`http(s)` URLs (including `javascript:` and `file:`); URLs with credentials;
@@ -141,9 +143,10 @@ Chrome (installed Chrome via Playwright channel:'chrome', persistent profile .ch
   - Model-produced targets are resolved by Neo (visible role/label/text/CSS locator); no model string is ever passed to `eval`, `Function`, a shell, or Node APIs.
   - `openResult` (index 1–10) is the reliable way to open/play a search result; the planner prompt now tells the model to use it instead of a vague click target, and not to press Enter after `search`.
 - **`automation.js`** now shares `runActions` between rules and AI: `onStep`, cooperative `shouldStop`, per-action timeout (default 25 s), retries (default 1) only on safe-to-retry actions, and a 250 ms chunked wait so Stop works mid-wait. `runAICommand` plans → validates → executes → collects page links → asks the model for a short final answer (with fallback text).
-- **`controller.js`** adds `getPageLinks()` which prefers result/main content and filters Google boilerplate, so the final answer includes useful links.
-- **`server.js`** adds `mode` in `/api/run` and `/api/status`, `POST /api/stop`, `GET/POST /api/ai/config`, `POST /api/ai/test`; AI response includes `answer`, `links`, `plan`, `mode`.
-- **UI**: minimal OpenCode-style command bar (`›` prompt, textarea, mic button, selected-model badge that opens base URL/model settings, and send/Stop button) — no tool chips or mode toggle. The sidebar is open on load with one toggle button. Result card shows the final answer and link chips.
+- **`controller.js`** adds `getPageLinks()` (useful result links, filters Google boilerplate), `getPageSnapshot(maxElements=40)` (compact visible button/link/input labels for the planner/replanner — no raw HTML), and `isVerificationPage()` / `waitForVerification()` which **never bypass** a Google `/sorry/` gate: it brings the task tab to front, polls every 500 ms, respects Stop immediately, and resumes after the user verifies (up to 180 s).
+- **`automation.js`** calls `waitForVerification` before and after each step outside `actionTimeoutMs`, relabels the step `"Waiting for you to verify in Chrome…"`, tags failures with `completedSteps` / `failedStep` / `partial`, and `runAICommand` performs bounded DOM-aware replanning (`MAX_REPLANS = 2`) after a failed step, updating the UI checklist via `onPlan`.
+- **`server.js`** adds `mode` in `/api/run` and `/api/status`, `POST /api/stop`, `GET/POST /api/ai/config`, `POST /api/ai/test` (accepts optional draft provider/URL/model/key overrides so unsaved settings can be tested); AI response includes `answer`, `links`, `plan`, `mode`.
+- **UI**: minimal OpenCode-style command bar (`›` prompt, textarea, mic button, selected-model badge that opens provider/base URL/model/API-key settings, and send/Stop button) — no tool chips or mode toggle. The settings popover has a Provider `<select>`, Base URL/Model inputs, a Model `<datalist>` populated by `Test`, and a password API-key input (hidden for Ollama, `Clear` when saved in config); `DEFAULT_PROVIDERS` + `applyAiConfig()` prevent a stale server config from blanking the dropdown. A custom monochrome orbital-diamond avatar replaced the assistant "sparkle" (its core pulses while running); `ICONS.sparkle` is kept for the model badge. The sidebar is open on load with one toggle button. Result card shows the final answer and link chips.
 - **`phase3.js`** + `npm run phase3`: standalone planner demo; `npm run phase3 -- --run` also executes (stop dev server first due to the Chrome profile lock).
 - **Verified:**
   - Validator unit checks rejected code fields, `javascript:`/`file:` URLs, unknown actions/keys, wrong types and oversized plans.

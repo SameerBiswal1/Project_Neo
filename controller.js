@@ -518,6 +518,31 @@ async function scrollPage(direction = 'down') {
   await page.waitForTimeout(800);
 }
 
+// Wait for the user to finish a verification/CAPTCHA page in Chrome (never bypass it).
+function isVerificationPage(url = '') {
+  return /\/sorry(?:\/|$|\?)/i.test(String(url));
+}
+
+async function waitForVerification({ shouldStop = () => false, onWait = () => {}, timeoutMs = 180000 } = {}) {
+  const page = session?.page;
+  if (!page || page.isClosed() || !isVerificationPage(page.url())) return false;
+
+  onWait();
+  await page.bringToFront().catch(() => {});
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (shouldStop()) return false;
+    if (page.isClosed()) throw new Error('The browser tab was closed during verification.');
+    if (!isVerificationPage(page.url())) {
+      await page.waitForLoadState('domcontentloaded').catch(() => {});
+      await page.waitForTimeout(800);
+      return true;
+    }
+    await page.waitForTimeout(500);
+  }
+  throw new Error('Timed out waiting for verification in Chrome. Complete it and try again.');
+}
+
 // Search: fill the site's search field and submit it.
 async function searchWeb(query, site) {
   let page = await ensureTaskPage();
@@ -544,6 +569,9 @@ async function searchWeb(query, site) {
     input = await findSearchInput(page);
   }
   if (!input) {
+    if (isVerificationPage(page.url())) {
+      throw new Error('Google is asking for verification in Chrome. Complete it in the tab and try again.');
+    }
     throw new Error(`Could not find a search box on ${page.url()}. Try "search for ${query} on google".`);
   }
 
@@ -552,10 +580,6 @@ async function searchWeb(query, site) {
   await input.press('Enter');
   await page.waitForLoadState('domcontentloaded').catch(() => {});
   await page.waitForTimeout(2500);
-
-  if (page.url().includes('/sorry/')) {
-    throw new Error('Google showed a CAPTCHA for this search. Wait a minute and try again.');
-  }
 }
 
 // Open the Nth search result link.
@@ -716,6 +740,45 @@ async function getPageLinks(limit = 8) {
   }
 }
 
+// Compact snapshot of visible interactive elements for the AI planner/replanner.
+async function getPageSnapshot(maxElements = 40) {
+  const page = session?.page;
+  if (!page || page.isClosed() || page.url() === 'about:blank') {
+    return { url: '', title: '', elements: [] };
+  }
+  try {
+    const title = await page.title().catch(() => '');
+    const elements = await page.evaluate((limit) => {
+      const seen = new Set();
+      const out = [];
+      const nodes = document.querySelectorAll('a, button, input, textarea, select, [role="button"], [role="link"]');
+      for (const el of nodes) {
+        if (out.length >= limit) break;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) continue;
+        const style = getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+
+        const tag = el.tagName.toLowerCase();
+        const role = tag === 'a' ? 'link' : (tag === 'input' || tag === 'textarea' || tag === 'select' ? 'input' : 'button');
+        const label = (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.innerText || el.getAttribute('title') || el.value || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 60);
+        if (!label) continue;
+        const entry = `${role}: "${label}"`;
+        if (seen.has(entry)) continue;
+        seen.add(entry);
+        out.push(entry);
+      }
+      return out;
+    }, maxElements);
+    return { url: page.url(), title, elements };
+  } catch {
+    return { url: page.url(), title: '', elements: [] };
+  }
+}
+
 module.exports = {
   // session
   getBrowser,
@@ -738,6 +801,9 @@ module.exports = {
   goBackPage,
   waitFor,
   getPageLinks,
+  getPageSnapshot,
+  isVerificationPage,
+  waitForVerification,
   // shared
   resolveUrl,
   SCREENSHOTS_DIR,

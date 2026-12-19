@@ -95,7 +95,7 @@ app.post('/api/stop', (req, res) => {
   res.json({ ok: true, stopped: true });
 });
 
-// AI settings: first provider is a local Ollama server (qwen2.5:7b by default).
+// AI settings: pluggable providers (ollama default, openai-compatible, anthropic, gemini).
 app.get('/api/ai/config', (req, res) => {
   res.json(ai.getConfig());
 });
@@ -110,7 +110,8 @@ app.post('/api/ai/config', (req, res) => {
 
 app.post('/api/ai/test', async (req, res) => {
   try {
-    res.json(await ai.testConnection());
+    const overrides = req.body && Object.keys(req.body).length > 0 ? req.body : null;
+    res.json(await ai.testConnection({ overrides }));
   } catch (error) {
     res.status(500).json({ ok: false, error: error.message });
   }

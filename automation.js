@@ -27,6 +27,8 @@ const {
   goBackPage,
   waitFor,
   getPageLinks,
+  getPageSnapshot,
+  waitForVerification,
   SCREENSHOTS_DIR,
   IN_USE,
 } = require('./controller');
@@ -456,14 +458,44 @@ async function runActions(actions, {
     const action = actions[i];
     onStep(steps[i], i, steps.length);
 
-    const attemptRetries = RETRYABLE.has(action.type) ? retries : 0;
-    await runGuarded(() => dispatchAction(action, state), {
-      timeoutMs: actionTimeoutMs,
-      retries: attemptRetries,
+    // Pause outside actionTimeoutMs so the user can complete a verification gate in Chrome.
+    const cleared = await waitForVerification({
       shouldStop,
+      onWait: () => onStep('Waiting for you to verify in Chrome…', i, steps.length),
     });
+    if (shouldStop()) throw new StopError();
+    if (cleared) onStep(steps[i], i, steps.length);
+
+    const attemptRetries = RETRYABLE.has(action.type) ? retries : 0;
+    try {
+      await runGuarded(() => dispatchAction(action, state), {
+        timeoutMs: actionTimeoutMs,
+        retries: attemptRetries,
+        shouldStop,
+      });
+    } catch (error) {
+      if (!(error instanceof StopError)) {
+        error.completedSteps = steps.slice(0, i);
+        error.failedStep = steps[i];
+        error.partial = {
+          shotFile: state.shotFile,
+          readResult: state.readResult,
+          lastInfo: state.lastInfo,
+        };
+      }
+      throw error;
+    }
 
     if (shouldStop()) throw new StopError();
+    const clearedAfter = await waitForVerification({
+      shouldStop,
+      onWait: () => onStep('Waiting for you to verify in Chrome…', i, steps.length),
+    });
+    if (shouldStop()) throw new StopError();
+    if (clearedAfter) {
+      state.lastInfo = await getPageInfo();
+      onStep(steps[i], i, steps.length);
+    }
   }
 
   // Focus stays on the task tab when the command finishes (do not switch back to Neo).
@@ -485,8 +517,11 @@ async function runCommand(command, options = {}) {
   return runActions(actions, { ...options, describe: describeAction });
 }
 
+const MAX_REPLANS = 2;
+
 // Phase 3 path: the AI proposes actions, the allowlist validates them, then the
-// same controller executes them with per-action timeouts, retries and stop checks.
+// same controller executes them with per-action timeouts, retries, stop checks,
+// and bounded DOM-aware replanning when a step fails.
 async function runAICommand(command, {
   onStep = () => {},
   onPlan = () => {},
@@ -495,26 +530,74 @@ async function runAICommand(command, {
 } = {}) {
   if (shouldStop()) throw new StopError();
   const config = ai.getConfig();
+  const initialSnapshot = await getPageSnapshot();
 
   let plan;
   try {
-    plan = await ai.planCommand(command, { config, shouldStop });
+    plan = await ai.planCommand(command, { config, shouldStop, snapshot: initialSnapshot });
   } catch (error) {
     if (shouldStop()) throw new StopError();
     throw new Error(`AI planner failed: ${error.message}`);
   }
 
-  onPlan(plan.actions.map(describeAIAction));
+  let pending = plan.actions;
+  let completedSteps = [];
+  let lastInfo = { title: '', url: '' };
+  let shotFile = null;
+  let readResult = null;
+  onPlan(pending.map(describeAIAction));
   if (shouldStop()) throw new StopError();
 
-  const result = await runActions(plan.actions, {
-    onStep,
-    appUrl,
-    shouldStop,
-    actionTimeoutMs: config.actionTimeoutMs,
-    retries: config.retries,
-    describe: describeAIAction,
-  });
+  for (let attempt = 0; attempt <= MAX_REPLANS; attempt++) {
+    const offset = completedSteps.length;
+    try {
+      const part = await runActions(pending, {
+        onStep: (label, index, total) => onStep(label, offset + index, offset + total),
+        appUrl,
+        shouldStop,
+        actionTimeoutMs: config.actionTimeoutMs,
+        retries: config.retries,
+        describe: describeAIAction,
+      });
+      completedSteps = [...completedSteps, ...part.steps];
+      lastInfo = { title: part.title, url: part.url };
+      if (part.screenshotFile) shotFile = part.screenshotFile;
+      if (part.read) readResult = part.read;
+      break;
+    } catch (error) {
+      if (error instanceof StopError || shouldStop()) throw new StopError();
+      completedSteps = [...completedSteps, ...(error.completedSteps || [])];
+      if (error.partial?.shotFile) shotFile = error.partial.shotFile;
+      if (error.partial?.readResult) readResult = error.partial.readResult;
+      if (error.partial?.lastInfo) lastInfo = error.partial.lastInfo;
+      if (attempt >= MAX_REPLANS) throw error;
+
+      onStep('Adapting plan from current page…', completedSteps.length, completedSteps.length + 1);
+      const snapshot = await getPageSnapshot();
+      try {
+        const next = await ai.replanCommand(command, {
+          completedSteps,
+          failedStep: error.failedStep || '',
+          error: error.message,
+          snapshot,
+        }, { config, shouldStop });
+        pending = next.actions;
+      } catch (replanError) {
+        if (shouldStop()) throw new StopError();
+        throw error;
+      }
+      onPlan([...completedSteps, ...pending.map(describeAIAction)]);
+      if (shouldStop()) throw new StopError();
+    }
+  }
+
+  const result = {
+    ...lastInfo,
+    steps: completedSteps,
+    screenshotFile: shotFile,
+    content: readResult ? readResult.text : '',
+    read: readResult,
+  };
 
   const links = await getPageLinks(8);
   let answer = '';
