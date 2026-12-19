@@ -828,7 +828,8 @@ export default function App() {
         onClick={() => setSidebarOpen((open) => !open)}
         aria-label={sidebarOpen ? 'Close chat history' : 'Open chat history'}
         title={sidebarOpen ? 'Close chat history' : 'Open chat history'}
-        className="fixed left-3 top-3 z-50 flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-800 bg-[#111]/95 text-neutral-400 transition hover:border-neutral-600 hover:text-white"
+        style={{ left: sidebarOpen ? sidebarWidth - 46 : 12 }}
+        className="fixed top-3 z-50 flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-800 bg-[#111]/95 text-neutral-400 transition-[left,colors] duration-150 hover:border-neutral-600 hover:text-white"
       >
         <Icon name={sidebarOpen ? 'x' : 'menu'} className="h-5 w-5" />
       </button>
@@ -839,7 +840,7 @@ export default function App() {
             className="relative z-40 flex shrink-0 flex-col border-r border-neutral-900 bg-[#0a0a0a] p-3"
             style={{ width: sidebarWidth }}
           >
-            <div className="border-b border-neutral-800/70 pb-3 pl-12 pr-1 pt-1">
+            <div className="border-b border-neutral-800/70 px-1 pb-3 pt-1">
               <div className="flex items-center px-1">
                 <img src="/neo-logo.svg" alt="NEO" className="h-7 w-auto max-w-[80%] object-contain object-left" />
               </div>
