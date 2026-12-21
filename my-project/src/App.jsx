@@ -84,6 +84,12 @@ const ICONS = {
       <path d="m5 12 7-7 7 7" />
     </>
   ),
+  // Down head only: no `stroke-linecap` rounding, so the joint stays a point.
+  chevronDown: (
+    <>
+      <path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+    </>
+  ),
   check: <path d="m20 6-11 11-5-5" />,
   copy: (
     <>
@@ -694,13 +700,13 @@ export default function App() {
     return () => clearInterval(timer)
   }, [activeRun])
 
-  // Auto-grow the command bar up to a few lines.
-  useEffect(() => {
-    const el = inputRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
-  }, [input])
+  // Grow to fit the draft, up to 152px, then scroll. This uses `field-sizing:
+  // content` from index.css, where the browser measures the content itself.
+  // The previous scrollHeight-based version is what made the bar jump: with
+  // field-sizing in effect, `height: auto` resolves to the max-height, so an
+  // empty box reported 152px and was pinned there until the first keystroke.
+  // Keeping the measurement in CSS removes that whole class of bug. Browsers
+  // without field-sizing fall back to the max-height cap and scroll instead.
 
   const activeChat = chats.find((chat) => chat.id === activeChatId) || null
   const hasMessages = Boolean(activeChat && activeChat.messages.length > 0)
@@ -1083,10 +1089,16 @@ export default function App() {
   }
 
   const composer = (
-    <div className="relative rounded-xl border border-neutral-800 bg-[#161616] px-4 py-3 shadow-[0_8px_32px_rgba(0,0,0,0.4)] focus-within:border-neutral-600">
-      <div className="flex items-start gap-2.5">
-        <span className="mt-0.5 select-none text-[15px] leading-6 text-neutral-600">›</span>
+    // One surface: input on top, controls in a footer row. Height comes from the
+    // textarea alone (see the auto-grow effect), so there is no dead space and
+    // the bar does not jump on the first keystroke.
+    <div className="group relative rounded-2xl border border-white/10 bg-[#161616] transition-colors duration-150 focus-within:border-white/25 focus-within:bg-[#1a1a1a]">
+      <label htmlFor="neo-command" className="sr-only">
+        Command
+      </label>
+      <div className="px-4 pb-1 pt-3.5">
         <textarea
+          id="neo-command"
           ref={inputRef}
           rows={1}
           value={input}
@@ -1099,35 +1111,45 @@ export default function App() {
           }}
           placeholder="Ask anything..."
           spellCheck={false}
-          className="block max-h-40 w-full resize-none overflow-y-auto bg-transparent text-[15px] leading-6 text-neutral-100 outline-none placeholder:text-neutral-500"
+          className="block w-full resize-none overflow-y-auto bg-transparent text-[15px] leading-6 text-neutral-100 placeholder:text-neutral-500"
         />
       </div>
 
-      <div className="mt-2 flex items-center justify-between gap-3 pl-[22px]">
-        <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-3 px-2.5 pb-2.5 pt-1">
+        <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
             onClick={toggleVoice}
             disabled={Boolean(activeRun)}
             aria-label={listening ? 'Stop voice input' : 'Voice command (experimental)'}
             title={listening ? 'Stop voice input' : 'Voice command (experimental)'}
-            className={`inline-flex items-center rounded-lg px-1.5 py-1 transition disabled:opacity-40 ${
-              listening ? 'bg-white text-black' : 'text-neutral-400 hover:bg-neutral-800 hover:text-white'
+            className={`inline-flex h-11 w-11 items-center justify-center rounded-lg transition-colors duration-150 disabled:opacity-40 sm:h-8 sm:w-8 ${
+              listening
+                ? 'bg-white text-black'
+                : 'text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100'
             }`}
           >
-            <Icon name="mic" className={`h-4 w-4 ${listening ? 'animate-pulse' : ''}`} />
+            <Icon name="mic" className={`h-[15px] w-[15px] ${listening ? 'animate-pulse' : ''}`} />
           </button>
           <div className="relative">
             <button
               type="button"
               onClick={() => setModelOpen((open) => !open)}
-            disabled={Boolean(activeRun)}
-            aria-label="Selected AI model"
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && modelOpen) setModelOpen(false)
+              }}
+              aria-expanded={modelOpen}
+              disabled={Boolean(activeRun)}
+              aria-label="Selected AI model"
             title="Change AI model"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-800 px-2.5 py-1 text-[12px] text-neutral-400 transition hover:border-neutral-600 hover:text-neutral-200 disabled:opacity-40"
+            className="inline-flex h-11 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12px] text-neutral-400 sm:h-8 transition-colors duration-150 hover:bg-white/[0.06] hover:text-neutral-200 disabled:opacity-40"
           >
-            <Icon name="sparkle" className="h-3.5 w-3.5 shrink-0" />
             <span className="max-w-[180px] truncate">{aiConfig.model}</span>
+            {/* Down head marks the control as a dropdown, and flips when open. */}
+            <Icon
+              name="chevronDown"
+              className={`h-3 w-3 shrink-0 text-neutral-500 transition-transform duration-150 ${modelOpen ? 'rotate-180' : ''}`}
+            />
           </button>
 
           {modelOpen && (() => {
@@ -1227,6 +1249,7 @@ export default function App() {
           </div>
         </div>
 
+        {/* One control that changes meaning, rather than two that swap places. */}
         {activeRun ? (
           <button
             type="button"
@@ -1234,9 +1257,9 @@ export default function App() {
             disabled={stopping}
             aria-label="Stop command"
             title="Stop command"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-700 text-white transition hover:bg-neutral-600 disabled:opacity-50"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-600 text-white sm:h-8 sm:w-8 transition-colors duration-150 hover:bg-neutral-500 disabled:opacity-50"
           >
-            <Icon name="stop" className="h-3.5 w-3.5" />
+            <Icon name="stop" className="h-3 w-3" />
           </button>
         ) : (
           <button
@@ -1244,13 +1267,13 @@ export default function App() {
             onClick={send}
             disabled={!input.trim()}
             aria-label="Send command"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-black transition hover:bg-neutral-200 disabled:cursor-not-allowed disabled:bg-neutral-700 disabled:text-neutral-400"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-black sm:h-8 sm:w-8 transition-all duration-150 hover:bg-neutral-200 disabled:scale-95 disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500"
           >
             <Icon name="arrowUp" className="h-4 w-4" />
           </button>
         )}
       </div>
-      {voiceNotice && <p className="mt-2 px-0.5 text-[12px] text-neutral-500">{voiceNotice}</p>}
+      {voiceNotice && <p className="px-3.5 pb-2.5 text-[12px] text-neutral-400">{voiceNotice}</p>}
     </div>
   )
 

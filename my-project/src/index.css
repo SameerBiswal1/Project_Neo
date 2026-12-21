@@ -16,6 +16,29 @@ input {
   font: inherit;
 }
 
+/* The command bar's textarea is its only source of height. `field-sizing:
+   content` lets the browser grow it with the text natively, and the JS
+   auto-grow below stays as the fallback for engines without it. Without this,
+   a one-row textarea could be stretched by its flex parent and the bar would
+   jump on the first keystroke. */
+#neo-command {
+  field-sizing: content;
+  min-height: 1.5rem;
+  max-height: 9.5rem;
+  line-height: 1.5rem;
+}
+
+/* Focus is shown on the bar's border, so the textarea itself keeps no outline.
+   The caret is the focus indicator there. */
+#neo-command:focus-visible {
+  outline: none;
+}
+
+/* Growing bar must not cover the last message when the transcript scrolls. */
+#neo-command {
+  scroll-margin-bottom: 1rem;
+}
+
 /* Subtle monochrome scrollbars for chat history and long content. */
 * {
   scrollbar-width: thin;

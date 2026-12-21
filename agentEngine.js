@@ -104,8 +104,12 @@ async function runAgentCommand(command, {
   memory = [],
 } = {}) {
   // A user closing the task tab mid-run is a clean stop, not a failed step.
-  const stopNow = () => shouldStop() || isTaskTabClosed();
-  if (stopNow()) throw new StopError();
+  // A tab closed by an EARLIER run must not stop this one: startTaskTab() below
+  // clears that flag, and it only runs after this check, so gating on it here
+  // would deadlock every run that followed a closed tab.
+  let tabOpened = false;
+  const stopNow = () => shouldStop() || (tabOpened && isTaskTabClosed());
+  if (shouldStop()) throw new StopError();
   const config = ai.getRuntimeConfig();
   const emit = (event) => {
     try {
@@ -128,6 +132,7 @@ async function runAgentCommand(command, {
     throw error;
   }
   await startTaskTab(); // focus/create the task tab deliberately at run start
+  tabOpened = true;
 
   const steps = [];        // checklist labels shown in the UI
   const log = [];          // execution facts for the final report

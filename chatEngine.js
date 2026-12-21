@@ -130,7 +130,13 @@ async function runChatMessage(message, {
   approveAction = null,
   memory = [],
 } = {}) {
-  const stopNow = () => shouldStop() || isTaskTabClosed();
+  // A user closing the task tab MID-RUN is a clean stop, but a flagged closed
+  // tab must not block the NEXT run: starting a task tab is what clears the
+  // flag, so let this run open its tab first. Otherwise the stop check at the
+  // top of the loop fires before that code can ever run, and one closed tab
+  // poisons every later command (the "Task tab was closed." deadlock).
+  const userClosedTab = isTaskTabClosed();
+  const stopNow = () => shouldStop() || (browserStarted && isTaskTabClosed());
   const config = ai.getRuntimeConfig();
   const emit = (event) => {
     try {
@@ -163,6 +169,7 @@ async function runChatMessage(message, {
       }
       throw error;
     }
+    // startNew:true clears a stale taskTabClosedByUser flag for this new run.
     await startTaskTab();
     browserStarted = true;
   };
@@ -182,6 +189,11 @@ async function runChatMessage(message, {
 
   const transcript = [];
   let answer = '';
+  // The user already closed the last task tab; open a fresh one for this run
+  // instead of stopping before the conversation can start.
+  if (userClosedTab && !shouldStop()) {
+    await startBrowserOnce();
+  }
   const wantsAction = looksLikeActionRequest(message);
   let forced = false;
 
