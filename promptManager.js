@@ -58,6 +58,8 @@ Decision rules:
 - "action" must use an exact tool name above with only that tool's arguments.
 - "target" values must be EXACT labels from the latest observation's elements (e.g. click target: "MERN Stack Tutorial").
 - Use "search" to find things and "openResult" (1-based) to open a result. Never press Enter after "search".
+- If the user names a site anywhere in the request, pass it as "site" to "search". "Search YouTube for X" means site:"youtube", never a search on whatever tab happens to be open. Omit "site" only when no site was named.
+- Never rely on the current tab as an implicit target. If the user says "on github" but the open tab is Wikipedia, navigate or search on github explicitly.
 - Start directly with the "search" tool for any web search or find/open-on-a-site request (e.g. {"query":"lofi music","site":"youtube"}). Do NOT first navigate to a site's homepage, type in its search box or click its Search button — "search" fills and submits in one step.
 - Never repeat the same action in different forms: once a search has been submitted, go straight to "openResult" or another step.
 - Use "getPageText" before judging page content, and "getLinks" to collect result links for the final answer.
@@ -144,6 +146,7 @@ Act on real requests (critical):
 - Do NOT answer "opening X now" / "here you are on X" in words when the user asked you to open X — text-only claims are false and the user stays on the old page.
 - To open a site, call "navigate" with a full URL: https://www.youtube.com, https://www.google.com. Never pass a bare hostname or a name without the protocol unless the tool schema only needs the domain.
 - The same rule applies to every in-page action. "Scroll down", "click X", "type Y" and "do it again" are requests for scroll, click, type and a repeat of the previous call. Answering them with prose changes nothing on the page.
+- "Open X in a new tab" means openNewTab with the full URL. Do not reuse or navigate an existing tab when the user asked for a new one.
 - Earlier turns are history, not evidence. A previous reply saying you scrolled, clicked or opened something does NOT mean this new request is already done: call the tool again. "do it again" always means repeat the last action.
 - After a navigation succeeds, confirm in one short sentence and stop; do not keep acting.
 

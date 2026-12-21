@@ -767,8 +767,14 @@ async function searchWeb(query, site) {
   let page = await ensureTaskPage();
   const visited = page.url() !== 'about:blank';
 
+  // A search must land on the site the user named. Without this, omitting
+  // "site" silently reused whichever tab was focused: "Search YouTube for X"
+  // searched on Wikipedia because that tab happened to be current. Only a
+  // truly unknown target (no site given, blank tab) falls back to Google.
+  const target = site || 'google';
+
   if (!visited) {
-    await openWebsite(site || 'google');
+    await openWebsite(target);
     page = await ensureTaskPage();
   } else if (site) {
     const wanted = new URL(resolveUrl(site)).hostname.replace(/^www\./, '');

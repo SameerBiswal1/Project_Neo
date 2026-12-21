@@ -14,10 +14,10 @@ const TOOLS = [
   },
   {
     name: 'search',
-    description: 'Search the web (or one specific site) and land on the results page. The search is submitted immediately — never press Enter afterwards.',
+    description: 'Search and land on the results page. The search is submitted immediately, so never press Enter afterwards. When the user names a site ("search YouTube for X", "on github"), you MUST pass it as "site": that is where the search happens. Only omit "site" when no site was mentioned.',
     properties: {
-      query: { type: 'string', description: 'What to search for' },
-      site: { type: 'string', description: 'Optional site name, e.g. google, youtube, github' },
+      query: { type: 'string', description: 'What to search for, without the site name' },
+      site: { type: 'string', description: 'Site to search on: youtube, google, github, wikipedia, bing, duckduckgo, amazon. Required whenever the user named one.' },
     },
     required: ['query'],
   },
