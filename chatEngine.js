@@ -80,6 +80,40 @@ function toolEcho(calls) {
 // A concrete example of the call this message is asking for. Small local
 // models follow a shown call far more reliably than "use the right tool".
 // Falls back to a generic hint when the request has no obvious shape.
+// What end state did this message actually ask for? Used to check a claimed
+// "done" against the real page instead of trusting the model's prose.
+function describeGoal(message) {
+  const text = String(message || '').toLowerCase();
+  const wantsOpen = /\bopen\b/.test(text) || /\bplay\b/.test(text) || /\bwatch\b/.test(text);
+  const wantsSearch = /\bsearch\b|\bfind\b|\blook up\b/.test(text);
+  const wantsTabs = /\btab/.test(text);
+  const count = /\b(one|two|three|four|five|\d+)\b/.exec(text)?.[1];
+  const parts = [];
+  if (wantsSearch) parts.push('search results');
+  if (wantsOpen) parts.push('an opened page for the item the user asked for');
+  if (wantsTabs) parts.push(`${count || ''} separate tabs`.trim());
+  return parts.join(' and ') || 'the requested browser action';
+}
+
+// Does the focused page already satisfy the request? Conservative: when it is
+// unclear the answer is false, so the model gets one more chance to act rather
+// than the user getting a claim that does not match the screen.
+function goalLooksReached(message, plan, page) {
+  const text = String(message || '').toLowerCase();
+  const url = String(page?.url || '');
+  const wantsOpen = /\bopen\b|\bplay\b|\bwatch\b/.test(text);
+  const wantsSearch = /\bsearch\b|\bfind\b/.test(text);
+  const aVideo = /youtube\.com\/(watch|shorts)|youtu\.be\//.test(url);
+  const resultsPage = /[?&](q|search_query)=/.test(url);
+  if (wantsOpen && aVideo) return true;
+  if (wantsOpen && wantsSearch) {
+    // "search for X and open the best one": results alone are not the goal.
+    return !resultsPage && !/\/results\b/.test(url) && url !== 'about:blank' && plan.some((a) => ['openResult', 'click'].includes(a.action));
+  }
+  if (wantsSearch) return resultsPage || plan.some((a) => a.action === 'search');
+  return plan.length > 0;
+}
+
 function expectedCallHint(message, lastAction = null) {
   const text = String(message || '').toLowerCase();
   if (/\bdo it again|\bagain\b|\brepeat\b|\bonce more\b|\bone more time\b|\bsame again\b/.test(text)) {
@@ -190,6 +224,17 @@ async function runChatMessage(message, {
   let screenshotFile = null;
   let readInfo = null;
   let lastInfo = { title: '', url: '' };
+  // Live view of the tracked page, so a claimed 'done' can be checked
+  // against the real URL rather than the model's description of it.
+  const lastPage = () => {
+    try {
+      const s = require('./controller').getSession?.();
+      const p = s && s.page && !s.page.isClosed() ? s.page.url() : '';
+      return { url: p || lastInfo.url, title: lastInfo.title };
+    } catch {
+      return lastInfo;
+    }
+  };
   let failures = 0;
   let browserStarted = false;
 
@@ -265,7 +310,12 @@ async function runChatMessage(message, {
       // only ever fired on the first action of a session: after one scroll,
       // "scroll again" was accepted as prose. Ask whether THIS message has
       // produced any action yet instead.
-      if (!forced && actedThisMessage === 0 && wantsAction && claimsActionWithoutDoing(reply)) {
+      // Fire whenever this message has not yet reached the goal it asked for,
+      // not only when nothing has run. "Search YouTube ... and open the most
+      // relevant one" ran the search, then the model answered "the video is
+      // starting" without ever opening a video; `actedThisMessage > 0` let
+      // that through because *something* had happened.
+      if (!forced && wantsAction && !goalLooksReached(message, plan, lastPage()) && claimsActionWithoutDoing(reply)) {
         forced = true;
         answer = reply;
         transcript.push({ role: 'assistant', content: reply });
@@ -279,6 +329,18 @@ async function runChatMessage(message, {
           }),
         });
         emit({ type: 'status', label: 'Taking action in the browser…' });
+        continue;
+      }
+      // Still not done and the model keeps narrating: do one last explicit push
+      // before handing over an answer that does not match the page.
+      if (!forced && wantsAction && !goalLooksReached(message, plan, lastPage())) {
+        forced = true;
+        transcript.push({ role: 'assistant', content: reply });
+        transcript.push({
+          role: 'user',
+          content: `The request is not finished yet: the page is ${lastPage()?.url || 'unknown'} and the goal asked for ${describeGoal(message)}. Reply with ONLY the next call, no prose: ${expectedCallHint(message, plan[plan.length - 1])}.`,
+        });
+        emit({ type: 'status', label: 'Completing the request…' });
         continue;
       }
       answer = reply;
