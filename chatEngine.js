@@ -33,6 +33,43 @@ const MAX_TOOL_ROUNDS = 6; // cap on browser actions per single message
 const MAX_FAILURES = 3;
 const OBSERVATION_ELEMENTS = 30;
 
+// Local models often "answer" an explicit browser request with prose instead
+// of calling a tool ("Sure, opening YouTube now.") — a lie, since nothing
+// happened. Detect that an action was asked for, so the engine can retry with
+// a strict instruction to actually use the tool.
+const ACTION_INTENT = /\b(open|go to|goto|visit|load|launch|browse to|navigate to|show me|take me to|pull up)\b/i;
+const CONVERSATIONAL = /\b(how|why|what|who|when|where|explain|summar|describe|tell me about|difference|meaning|opinion|think|remember)\b/i;
+// Local models often prefix prose with the step they *wanted* to take
+// ("Loading https://www.youtube.com/?themeRefresh=1") — loading/navigating/
+// opening all claim progress, so they count as claims.
+const ACTION_CLAIM = /\b(opening|opened|loading|loaded|navigat(?:ed|ing)|going to|heading to|taking you|i'?ll open|i will open|let me open|here (?:you are|we are)|i'?m on|you'?re on|you are on|now open(?:ed)?|https?:\/\/)\b/i;
+
+function looksLikeActionRequest(text) {
+  const value = String(text || '');
+  const sentences = value.split(/[.!?\n]/).map((s) => s.trim()).filter(Boolean);
+  const actionable = sentences.filter((s) => ACTION_INTENT.test(s) && !CONVERSATIONAL.test(s));
+  return actionable.length > 0;
+}
+
+function claimsActionWithoutDoing(text) {
+  return ACTION_CLAIM.test(String(text || ''));
+}
+
+// Assistant message echoing a decision. Ollama validates tool responses
+// against the assistant turn that issued them, so when the model actually
+// called tools, the echo must carry native tool_calls (not a JSON string) or
+// the follow-up request is rejected.
+function toolEcho(calls) {
+  if (!Array.isArray(calls) || !calls.length || !calls[0]?.name) {
+    return { role: 'assistant', content: JSON.stringify(calls?.[0] || calls) };
+  }
+  return {
+    role: 'assistant',
+    content: '',
+    tool_calls: calls.map((call) => ({ function: { name: call.name, arguments: call.args || {} } })),
+  };
+}
+
 function isRequestFailed(error) {
   return /decision request failed|did not return JSON|unexpected decision format|could not reach/i.test(error.message || '');
 }
@@ -130,7 +167,7 @@ async function runChatMessage(message, {
     browserStarted = true;
   };
 
-  async function ask(transcript) {
+  async function ask(extra) {
     const messages = promptManager.buildChatMessages({
       history: chatHistory,
       message,
@@ -139,12 +176,14 @@ async function runChatMessage(message, {
       toolDescriptions: true,
     });
     // Append the tool round-trip (assistant decision + real tool result).
-    for (const extra of transcript) messages.push(extra);
+    for (const item of extra) messages.push(item);
     return ai.decideNextAction(messages, { config, shouldStop });
   }
 
   const transcript = [];
   let answer = '';
+  const wantsAction = looksLikeActionRequest(message);
+  let forced = false;
 
   for (let round = 0; round <= maxToolRounds; round += 1) {
     if (stopNow()) throw new StopError();
@@ -172,7 +211,25 @@ async function runChatMessage(message, {
 
     // A plain text reply is a conversation turn — never force an action.
     if (decision.kind === 'reply') {
-      answer = decision.message || '';
+      const reply = decision.message || '';
+      // Exception: the user explicitly asked for a browser action and the
+      // model only TALKED about it. Push exactly once, with the forced
+      // instruction, before accepting the prose as the answer.
+      if (!forced && plan.length === 0 && wantsAction && claimsActionWithoutDoing(reply)) {
+        forced = true;
+        answer = reply;
+        transcript.push({ role: 'assistant', content: reply });
+        transcript.push({
+          role: 'user',
+          content: JSON.stringify({
+            error: 'You described the action in words, but no tool was called — nothing happened in the browser.',
+            instruction: `Actually perform the user's request now by calling the correct tool (for \"open <site>\", call navigate with the full URL including https://). Do not reply with text this time.`,
+          }),
+        });
+        emit({ type: 'status', label: 'Taking action in the browser…' });
+        continue;
+      }
+      answer = reply;
       if (answer) break;
       failures += 1;
       if (failures >= MAX_FAILURES) throw new Error('The AI kept returning empty replies.');
@@ -204,7 +261,7 @@ async function runChatMessage(message, {
     } catch (error) {
       failures += 1;
       const msg = `Rejected action: ${error.message}`;
-      transcript.push({ role: 'assistant', content: JSON.stringify(proposed) });
+      transcript.push(toolEcho([proposed]));
       transcript.push({ role: 'user', content: JSON.stringify({ error: msg, instruction: 'That tool call was invalid. Fix it or just reply in plain text.' }) });
       emit({ type: 'error', label: msg });
       if (failures >= MAX_FAILURES) throw new Error(msg);
@@ -217,7 +274,7 @@ async function runChatMessage(message, {
       const verdict = await approveAction(action, true);
       if (stopNow()) throw new StopError();
       if (verdict !== 'approved') {
-        transcript.push({ role: 'assistant', content: JSON.stringify(proposed) });
+        transcript.push(toolEcho([proposed]));
         transcript.push({ role: 'user', content: JSON.stringify({ error: 'The user declined this action.', instruction: 'Do not retry it. Explain or ask how to proceed.' }) });
         continue;
       }
@@ -248,7 +305,7 @@ async function runChatMessage(message, {
       const observation = await observe().catch(() => null);
       if (observation) lastInfo = { title: observation.title || lastInfo.title, url: observation.url || lastInfo.url };
       if (observation) links.push(...(await require('./controller').getPageLinks(6).catch(() => [])));
-      transcript.push({ role: 'assistant', content: JSON.stringify(proposed) });
+      transcript.push(toolEcho(decision.calls || [proposed]));
       transcript.push(promptManager.browserResultMessage({ action: label, status: 'ok', observation }));
       emit({ type: 'result', label, status: 'ok', url: lastInfo.url });
       if (action.type === 'read') {
@@ -260,7 +317,7 @@ async function runChatMessage(message, {
       if (error instanceof StopError || stopNow()) throw new StopError();
       failures += 1;
       const observation = await observe().catch(() => null);
-      transcript.push({ role: 'assistant', content: JSON.stringify(proposed) });
+      transcript.push(toolEcho(decision.calls || [proposed]));
       transcript.push(promptManager.browserResultMessage({ action: label, status: 'error', error: error.message, observation }));
       steps[index] = `${label} — failed`;
       onStep(steps[index], index, index + 1);
@@ -319,4 +376,4 @@ async function runChatMessage(message, {
   };
 }
 
-module.exports = { runChatMessage, MAX_TOOL_ROUNDS };
+module.exports = { runChatMessage, MAX_TOOL_ROUNDS, looksLikeActionRequest };
