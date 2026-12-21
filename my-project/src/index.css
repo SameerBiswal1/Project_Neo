@@ -16,6 +16,39 @@ input {
   font: inherit;
 }
 
+/* Click affordance.
+   Tailwind preflight does not set a cursor, so buttons and selects keep the UA
+   default arrow and read as static text until you hover. Set it once here
+   instead of sprinkling `cursor-pointer` across components.
+   Disabled controls get `not-allowed` so they never look clickable.
+   Text fields are excluded: they keep the I-beam, which is the correct cue. */
+button:not(:disabled),
+select:not(:disabled),
+summary,
+[role="button"]:not([aria-disabled="true"]),
+[role="tab"],
+label:has(> input[type="checkbox"]:not(:disabled)),
+label:has(> input[type="radio"]:not(:disabled)),
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled),
+input[type="submit"]:not(:disabled),
+input[type="button"]:not(:disabled),
+input[type="reset"]:not(:disabled) {
+  cursor: pointer;
+}
+
+/* Option rows inside a native dropdown. */
+option {
+  cursor: pointer;
+}
+
+button:disabled,
+select:disabled,
+input:disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
 /* The command bar's textarea is its only source of height. `field-sizing:
    content` lets the browser grow it with the text natively, and the JS
    auto-grow below stays as the fallback for engines without it. Without this,
