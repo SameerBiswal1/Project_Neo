@@ -83,6 +83,8 @@ Keys are stored per provider in gitignored `neo-ai-config.json` or read from env
 
 **Browser / platform:** Windows, Node 18+, installed Chrome (`channel:'chrome'`, `headless:false`), persistent `.chrome-profile/` (gitignored), never headless.
 
+**Chrome sandbox:** Playwright appends `--no-sandbox` unless `chromiumSandbox:true` — that is the source of the *"unsupported command-line flag: --no-sandbox"* banner on every launch. `controller.launchBrowser` now passes `chromiumSandbox:true` by default (banner gone); `NEO_CHROME_SANDBOX=0` or `chromeSandbox:false` in `neo-ai-config.json` restores `--no-sandbox`. Launches retry 3× with backoff (Windows profile-lock / Defender races), and if the sandbox genuinely blocks startup the app falls back once to `--no-sandbox` and remembers it.
+
 **Git:** repo `C:\Project_Neo`, branch `main` → `origin/main` (`SameerBiswal1/Project_Neo`). Do not commit `node_modules/`, `.chrome-profile/`, `dist/`, `screenshots/`, `neo-ai-config.json`, `neo-history.json`.
 
 ---

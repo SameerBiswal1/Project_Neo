@@ -16,6 +16,7 @@ const path = require('path');
 
 const SCREENSHOTS_DIR = path.join(__dirname, 'screenshots');
 const PROFILE_DIR = path.join(__dirname, '.chrome-profile');
+const CONFIG_FILE = path.join(__dirname, 'neo-ai-config.json'); // read-only here: chromeSandbox setting
 const MAX_SCREENSHOTS = 30; // keep the newest N; older captures are pruned
 
 const SITES = {
@@ -134,15 +135,80 @@ async function maximizeWindow(context, page) {
   }
 }
 
+// Chrome's sandbox. Playwright adds `--no-sandbox` whenever its
+// `chromiumSandbox` option is not `true`, which is what makes Chrome print
+// "You are using an unsupported command-line flag: --no-sandbox" on every
+// launch. Neo never set it, so it was always Playwright's default.
+//
+// Default: sandbox ON (the warning disappears). Set NEO_CHROME_SANDBOX=0 (or
+// chromeSandbox:false in neo-ai-config.json) to go back to --no-sandbox —
+// only needed for the occasional locked-down/CI machine where the sandbox
+// prevents Chrome from starting.
+function sandboxEnabled() {
+  if (typeof process.env.NEO_CHROME_SANDBOX === 'string') {
+    return !['0', 'false', 'no', 'off'].includes(process.env.NEO_CHROME_SANDBOX.trim().toLowerCase());
+  }
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) || {}; } catch { /* defaults */ }
+  return saved.chromeSandbox !== false;
+}
+
+function rememberSandboxDisabled() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) || {};
+    if (saved.chromeSandbox === false) return;
+    saved.chromeSandbox = false;
+    fs.writeFileSync(CONFIG_FILE, `${JSON.stringify(saved, null, 2)}\n`);
+  } catch {
+    // Remembering is a convenience; never fail a launch over it.
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Windows can report "browser has been closed" while antivirus/Defender scans
+// the freshly written profile, so a few retries with backoff. A genuinely
+// incompatible sandbox surfaces as an immediate exit on every attempt.
+async function launchWithRetries(options, attempts = 3) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await chromium.launchPersistentContext(PROFILE_DIR, options);
+    } catch (error) {
+      lastError = error;
+      if (!/has been closed|Target page, context or browser has been closed/i.test(error.message)) throw error;
+      if (attempt < attempts) await sleep(1500 * attempt);
+    }
+  }
+  throw lastError;
+}
+
 async function launchBrowser(appUrl) {
   // A persistent profile + hidden automation flags keeps Google from showing its CAPTCHA page.
   // channel: 'chrome' uses the Chrome installed on this PC; headless: false keeps it visible.
-  const context = await chromium.launchPersistentContext(PROFILE_DIR, {
+  const useSandbox = sandboxEnabled();
+  const context = await launchWithRetries({
     channel: 'chrome',
     headless: false,
     viewport: null,
+    // true keeps Chrome's sandbox → no "unsupported command-line flag" banner.
+    chromiumSandbox: useSandbox,
     ignoreDefaultArgs: ['--enable-automation'],
     args: ['--disable-blink-features=AutomationControlled'],
+  }).catch(async (error) => {
+    if (!useSandbox) throw error;
+    // Don't leave the user with a dead app: if Chrome truly cannot run with
+    // the sandbox here, fall back once and say why.
+    console.log(`Chrome could not start with the sandbox enabled (${error.message}). Retrying with --no-sandbox and remembering that choice.`);
+    rememberSandboxDisabled();
+    return launchWithRetries({
+      channel: 'chrome',
+      headless: false,
+      viewport: null,
+      chromiumSandbox: false,
+      ignoreDefaultArgs: ['--enable-automation'],
+      args: ['--disable-blink-features=AutomationControlled'],
+    });
   });
 
   let appPage = null;
@@ -1089,6 +1155,7 @@ function isPreviewActive() {
 
 module.exports = {
   // session
+  sandboxEnabled,
   getBrowser,
   openApp,
   closeBrowser,
