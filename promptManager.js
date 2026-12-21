@@ -23,7 +23,7 @@ Recent task memory (use it for context, e.g. when the user refers to earlier req
 ${lines.join('\n')}`;
 }
 
-function neoSystemPrompt(config = {}, memory = []) {
+function neoSystemPrompt(config = {}, memory = [], { toolDescriptions = true } = {}) {
   return `You are NEO, an intelligent autonomous computer-use agent. Your responsibility is to understand natural-language instructions and accomplish tasks by interacting with the user's computer through approved tools.
 
 How you work — Observe → Think → Act → Verify:
@@ -43,7 +43,7 @@ Behavioural rules:
 - You may only use the approved tools below. Never output code, scripts, shell commands or file paths.
 
 Available tools (name(arguments)):
-${toolSummary()}
+${toolSummary(toolDescriptions)}
 
 Decision protocol (both forms are valid — use whichever the runtime provides):
 - Preferred: when tools/functions are available, act by calling exactly ONE tool per turn with its arguments; call the "done" tool (with a short message) as soon as the goal is achieved.
@@ -57,6 +57,8 @@ Decision rules:
 - "action" must use an exact tool name above with only that tool's arguments.
 - "target" values must be EXACT labels from the latest observation's elements (e.g. click target: "MERN Stack Tutorial").
 - Use "search" to find things and "openResult" (1-based) to open a result. Never press Enter after "search".
+- Start directly with the "search" tool for any web search or find/open-on-a-site request (e.g. {"query":"lofi music","site":"youtube"}). Do NOT first navigate to a site's homepage, type in its search box or click its Search button — "search" fills and submits in one step.
+- Never repeat the same action in different forms: once a search has been submitted, go straight to "openResult" or another step.
 - Use "getPageText" before judging page content, and "getLinks" to collect result links for the final answer.
 - To compare several candidates (e.g. three tutorials), read/inspect the results first — do not open the first one blindly.
 - Every observation carries the "goal" (the user's command). Check it against the latest page: if the page already satisfies the goal, done IMMEDIATELY — never take extra actions after the goal is reached.
@@ -78,7 +80,7 @@ function observationPayload(turn, command) {
 
 // Alternate user/assistant turns: start command + page, then each decision
 // followed by the real observation it produced.
-function buildDecisionMessages({ command, turns, config = {}, memory = [] }) {
+function buildDecisionMessages({ command, turns, config = {}, memory = [], toolDescriptions = true }) {
   const messages = [];
   const last = turns.length - 1;
 
@@ -94,6 +96,11 @@ function buildDecisionMessages({ command, turns, config = {}, memory = [] }) {
     if (turn.decision) {
       messages.push({ role: 'assistant', content: JSON.stringify(turn.decision) });
     }
+    // Terminal turn: the model's own reply already ended the conversation
+    // (it answered conversationally or asked a question). Do not follow it
+    // with a user turn — that is what pushed the model into taking browser
+    // actions as a reaction to its own answer.
+    if (turn.terminal) return;
 
     const full = i > last - FULL_OBSERVATION_TURNS;
     if (full) {
@@ -113,7 +120,53 @@ function buildDecisionMessages({ command, turns, config = {}, memory = [] }) {
     }
   });
 
-  return [{ role: 'system', content: neoSystemPrompt(config, memory) }, ...messages];
+  return [{ role: 'system', content: neoSystemPrompt(config, memory, { toolDescriptions }) }, ...messages];
+}
+
+// ---- Chat with tools ------------------------------------------------------
+// A normal assistant that CAN use the browser tools but is never required to.
+// The conversation is message-based (role/content) so earlier chat turns are
+// real context instead of being re-interpreted as new commands.
+function chatSystemPrompt(config = {}, { toolDescriptions = true, memory = [] } = {}) {
+  return `You are NEO, a helpful assistant running in the user's AI browser app. Talk to the user naturally, like a normal AI assistant.
+
+How to behave:
+- Reply normally to greetings, questions, explanations, opinions, brainstorming and anything that can be answered in words. Most messages need NO tools at all.
+- Only use a tool when the user is actually asking you to do something in the browser (open a site, search the web, click, fill a form, read or check a live page, screenshot).
+- Use "open_browser" when the user wants to SEE a site open in the browser or to continue working on it there.
+- Never invent actions the user did not ask for. Do not browse, search or open tabs just because a tool exists.
+- If a request is ambiguous, ask a short clarifying question instead of guessing.
+- Be concise, warm and clear. Use plain text; no markdown headings.
+
+Browser tools are available (name(arguments)):
+${toolSummary(toolDescriptions)}
+
+When you decide to use tools: call exactly ONE tool per turn (call "done" right after a single-step action like open_browser, or when the goal is reached). After a tool runs you will be shown its real result and can then either continue or answer the user. Never output code, scripts or shell commands.${memorySection(memory)}`;
+}
+
+function buildChatMessages({ history = [], message, config = {}, memory = [], toolDescriptions = true }) {
+  const messages = [{ role: 'system', content: chatSystemPrompt(config, { toolDescriptions, memory }) }];
+  history.forEach((entry) => {
+    const content = String(entry?.text || '').slice(0, 6000);
+    if (!content) return;
+    messages.push({ role: entry.role === 'user' ? 'user' : 'assistant', content });
+  });
+  messages.push({ role: 'user', content: String(message) });
+  return messages;
+}
+
+function browserResultMessage({ action, status, error, observation, image }) {
+  return {
+    role: 'user',
+    content: JSON.stringify({
+      browser_action: action,
+      status,
+      ...(error ? { error: String(error).slice(0, 400) } : {}),
+      page: observation || null,
+      ...(image ? { note: 'A screenshot was taken; it is attached to the reply for the user.' } : {}),
+      instruction: 'The tool result above is real. Continue if more steps are needed, otherwise reply to the user (or call "done" with a short message).',
+    }),
+  };
 }
 
 // Prompt for the final report. The engine passes only facts from execution.
@@ -128,6 +181,9 @@ function finalReportPrompt({ completed }) {
 module.exports = {
   neoSystemPrompt,
   buildDecisionMessages,
+  chatSystemPrompt,
+  buildChatMessages,
+  browserResultMessage,
   finalReportPrompt,
   FULL_OBSERVATION_TURNS,
   MAX_ELEMENTS,

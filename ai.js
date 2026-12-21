@@ -117,6 +117,9 @@ const RETIRED_MODELS = {
     'gemini-1.5-flash-8b',
     'gemini-1.5-pro',
     'gemini-1.0-pro',
+    // Our own former default: works but spends 20-60s per step thinking,
+    // which made multi-step browser tasks crawl. Migrated to the fast default.
+    'gemini-3.8-flash',
   ]),
 };
 
@@ -287,7 +290,18 @@ function parsedToDecision(parsed) {
   return null;
 }
 
-async function decideNextAction(messages, { config = loadConfig(), shouldStop = () => false, useTools = true } = {}) {
+function toolCallsToDecision(calls) {
+  // Some providers promise parallel tool calls; the browser protocol is strictly
+  // one action at a time, so only the first call is executed. The assistant
+  // message echoing these calls is supplied by the caller.
+  return toolCallToDecision(calls[0]);
+}
+
+// opts.conversational (default true): when the model answers with prose, that
+// prose is returned as { kind: 'reply' } instead of being forced through a
+// JSON decision retry. Task automation (agentEngine) opts out so it keeps the
+// strict act-or-done protocol.
+async function decideNextAction(messages, { config = loadConfig(), shouldStop = () => false, useTools = true, conversational = true } = {}) {
   const tools = useTools ? toProviderTools() : null;
   let result = null;
 
@@ -300,24 +314,49 @@ async function decideNextAction(messages, { config = loadConfig(), shouldStop = 
       result = null;
     }
     const call = result?.toolCalls?.[0];
-    if (call?.name) return toolCallToDecision(call);
-  }
-
-  // The model answered with text (or nothing): try to parse a JSON decision
-  // from it, and if that fails, retry once in strict JSON mode.
-  if (result?.text) {
-    try {
-      const parsed = extractJson(result.text);
-      const decision = parsedToDecision(parsed);
-      if (decision) return decision;
-    } catch {
-      // Fall through to the strict JSON retry below.
+    if (call?.name) {
+      const decision = toolCallsToDecision(result.toolCalls);
+      decision.calls = result.toolCalls;
+      return decision;
+    }
+    // A prose answer with no tool call is a normal conversational reply.
+    if (conversational && result?.text && result.text.trim()) {
+      const text = result.text.trim();
+      const looksLikeProtocol = /^\s*\{/.test(text) && (text.includes('"action"') || text.includes('"decisions"') || text.includes('"decision"'));
+      if (!looksLikeProtocol) {
+        return { kind: 'reply', message: text };
+      }
     }
   }
+
+  // The model answered with text (or nothing). Try to parse a JSON decision
+  // directly from it first — this is the common case for JSON-only servers.
+  if (result?.text) {
+    try {
+      const decision = parsedToDecision(extractJson(result.text));
+      if (decision) return decision;
+    } catch {
+      // Not parseable — fall through to a single strict-JSON request below.
+    }
+  }
+
+  // Exactly one fallback request in strict JSON mode. (Previously this path
+  // could fire twice on prose answers, doubling latency on local models.)
   const retry = await chatWithProvider(messages, { config, timeoutMs: config.planTimeoutMs, shouldStop, json: true });
   const decision = parsedToDecision(extractJson(retry.text));
   if (decision) return decision;
   throw new Error('The AI returned an unexpected decision format.');
+}
+
+// A plain conversational reply. Used as the fallback when a model cannot
+// follow the tool protocol, and after a tool round whenever the model stayed
+// silent.
+async function chatReply(transcript, { history = [], message, config = loadConfig(), memory = [], shouldStop = () => false } = {}) {
+  const { buildChatMessages } = require('./promptManager');
+  const messages = buildChatMessages({ history, message, config, memory, toolDescriptions: true });
+  for (const extra of transcript || []) messages.push(extra);
+  const { text } = await chatWithProvider(messages, { config, timeoutMs: config.planTimeoutMs, shouldStop, json: false });
+  return String(text || '').trim();
 }
 
 async function finalizeResponse(command, context, { config = loadConfig(), shouldStop = () => false } = {}) {
@@ -370,6 +409,7 @@ module.exports = {
   planCommand,
   replanCommand,
   decideNextAction,
+  chatReply,
   finalizeResponse,
   testConnection,
   extractJson,

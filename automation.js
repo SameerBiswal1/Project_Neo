@@ -12,7 +12,8 @@ const {
   getBrowser,
   openApp,
   closeBrowser,
-  ensureTaskPage,
+  startTaskTab,
+  isTaskTabClosed,
   closeTaskTab,
   getPageInfo,
   openWebsite,
@@ -476,26 +477,30 @@ async function runActions(actions, {
     throw error;
   }
 
-  await ensureTaskPage();
+  await startTaskTab(); // focus/create the task tab deliberately at run start
+
+  // A user closing the task tab mid-run is a clean stop, not a failed action.
+  // Combine it with the caller's stop flag so every check point honours both.
+  const stopNow = () => shouldStop() || isTaskTabClosed();
   const state = {
     shotFile: null,
     readResult: null,
     actionResult: null,
     lastInfo: await getPageInfo(),
-    shouldStop,
+    shouldStop: stopNow,
   };
 
   for (let i = 0; i < actions.length; i++) {
-    if (shouldStop()) throw new StopError();
+    if (stopNow()) throw new StopError();
     const action = actions[i];
     onStep(steps[i], i, steps.length);
 
     // Pause outside actionTimeoutMs so the user can complete a verification gate in Chrome.
     const cleared = await waitForVerification({
-      shouldStop,
+      shouldStop: stopNow,
       onWait: () => onStep('Waiting for you to verify in Chrome…', i, steps.length),
     });
-    if (shouldStop()) throw new StopError();
+    if (stopNow()) throw new StopError();
     if (cleared) onStep(steps[i], i, steps.length);
 
     const attemptRetries = RETRYABLE.has(action.type) ? retries : 0;
@@ -503,7 +508,7 @@ async function runActions(actions, {
       await runGuarded(() => dispatchAction(action, state), {
         timeoutMs: actionTimeoutMs,
         retries: attemptRetries,
-        shouldStop,
+        shouldStop: stopNow,
       });
     } catch (error) {
       if (!(error instanceof StopError)) {
@@ -518,12 +523,12 @@ async function runActions(actions, {
       throw error;
     }
 
-    if (shouldStop()) throw new StopError();
+    if (stopNow()) throw new StopError();
     const clearedAfter = await waitForVerification({
-      shouldStop,
+      shouldStop: stopNow,
       onWait: () => onStep('Waiting for you to verify in Chrome…', i, steps.length),
     });
-    if (shouldStop()) throw new StopError();
+    if (stopNow()) throw new StopError();
     if (clearedAfter) {
       state.lastInfo = await getPageInfo();
       onStep(steps[i], i, steps.length);
@@ -547,7 +552,10 @@ async function runCommand(command, options = {}) {
   if (actions.length === 0) {
     throw new Error('Nothing to do. Try a command like "Open google.com".');
   }
-  return runActions(actions, { ...options, describe: describeAction });
+  // Rules mode runs a fixed deterministic plan to completion, so a non-throwing
+  // run counts as completed (otherwise server.js marks it FAILED silently).
+  const result = await runActions(actions, { ...options, describe: describeAction });
+  return { ...result, completed: true };
 }
 
 const MAX_REPLANS = 2;
@@ -647,7 +655,7 @@ async function runAICommand(command, {
     answer = `I completed ${result.steps.length} action${result.steps.length === 1 ? '' : 's'}. Last page: ${result.title || result.url || 'the task tab'}.`;
   }
 
-  return { ...result, answer, links, plan: plan.actions, mode: 'ai' };
+  return { ...result, answer, links, plan: plan.actions, mode: 'ai', completed: true };
 }
 
 module.exports = {

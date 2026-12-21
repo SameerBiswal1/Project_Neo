@@ -8,7 +8,7 @@ const DEFAULT_PROVIDERS = [
   { id: 'openai', label: 'OpenAI', defaultBaseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', requiresApiKey: false },
   { id: 'openaicompatible', label: 'OpenAI-compatible (custom)', defaultBaseUrl: '', defaultModel: 'gpt-4o-mini', requiresApiKey: false },
   { id: 'anthropic', label: 'Anthropic (Claude)', defaultBaseUrl: 'https://api.anthropic.com', defaultModel: 'claude-3-5-sonnet-latest', requiresApiKey: true },
-  { id: 'gemini', label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', defaultModel: 'gemini-3.8-flash', requiresApiKey: true },
+  { id: 'gemini', label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', defaultModel: 'gemini-3.1-flash-lite', requiresApiKey: true },
 ]
 
 const ICONS = {
@@ -177,17 +177,6 @@ function formatTime(at) {
   }
 }
 
-const TASK_STATUS_DOT = {
-  completed: 'bg-neutral-200',
-  failed: 'bg-neutral-500',
-  cancelled: 'bg-neutral-700',
-  running: 'bg-white animate-pulse',
-  waiting_approval: 'bg-white animate-pulse',
-  paused: 'bg-neutral-400',
-  planning: 'bg-white animate-pulse',
-  pending: 'bg-neutral-600',
-}
-
 async function copyToClipboard(text) {
   try {
     if (navigator.clipboard?.writeText) {
@@ -335,16 +324,24 @@ function MessageRow({ message, controls = null }) {
         )}
 
         {controls?.previewOn && (
-          <div className="overflow-hidden rounded-xl border border-neutral-800">
-            {controls.previewUrl ? (
-              <img
-                src={controls.previewUrl}
-                alt="Live browser preview"
-                className="max-h-[420px] w-full object-contain object-top bg-black"
-              />
+          <div className="overflow-hidden rounded-xl border border-neutral-800 bg-black">
+            {controls.previewFrame || controls.previewUrl ? (
+              <div className="relative">
+                <img
+                  src={controls.previewFrame || controls.previewUrl}
+                  alt="Live browser preview"
+                  className="max-h-[420px] w-full object-contain object-top bg-black"
+                />
+                {controls.previewLive && (
+                  <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />
+                    Live
+                  </span>
+                )}
+              </div>
             ) : (
               <p className="px-3 py-4 text-[13px] text-neutral-500">
-                {controls.previewError || 'Taking preview…'}
+                {controls.previewError || 'Connecting live preview…'}
               </p>
             )}
           </div>
@@ -379,7 +376,8 @@ function MessageRow({ message, controls = null }) {
           </div>
         )}
 
-        {(message.timeline || []).length > 0 && (
+        {/* Activity is only shown when the assistant actually used the browser. */}
+        {(message.timeline || []).some((event) => event.type !== 'done') && (
           <div className="rounded-xl border border-neutral-800 bg-neutral-950/70 px-3.5 py-2.5">
             <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Activity</p>
             <ul className="max-h-56 space-y-1 overflow-y-auto">
@@ -443,7 +441,9 @@ function MessageRow({ message, controls = null }) {
 
         {message.answer && (
           <div className="rounded-2xl border border-neutral-800 bg-neutral-900/40 px-4 py-3">
-            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Result</p>
+            {message.acted && (
+              <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Result</p>
+            )}
             <p className="whitespace-pre-wrap break-words text-[14px] leading-6 text-neutral-200">{message.answer}</p>
             {message.links?.length > 0 && (
               <div className="mt-3 flex flex-wrap gap-2">
@@ -509,14 +509,19 @@ export default function App() {
   const [testing, setTesting] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [serverState, setServerState] = useState(null)
-  const [taskHistory, setTaskHistory] = useState([])
   const [previewOn, setPreviewOn] = useState(false)
   const [previewUrl, setPreviewUrl] = useState('')
+  const [previewFrame, setPreviewFrame] = useState('')
+  const [previewLive, setPreviewLive] = useState(false)
   const [previewError, setPreviewError] = useState('')
   const inputRef = useRef(null)
   const endRef = useRef(null)
   const progressSigRef = useRef('')
+  const previewSigRef = useRef('')
+  const socketRef = useRef(null)
+  const previewIntentRef = useRef(false)
   const activeRunRef = useRef(null)
+  const socketOkRef = useRef(false)
   const resizeStartRef = useRef({ x: 0, width: 288 })
   const recognitionRef = useRef(null)
   const voiceBaseRef = useRef('')
@@ -567,13 +572,22 @@ export default function App() {
   useEffect(() => () => recognitionRef.current?.abort(), [])
 
   // Live updates over Socket.IO: steps, activity events, approval requests
-  // and task history arrive in real time (polling below stays as fallback).
+  // arrive in real time (HTTP polling below only runs if the socket drops).
   useEffect(() => {
     const socket = io({ transports: ['websocket', 'polling'] })
+    socketRef.current = socket
+
+    socket.on('connect', () => {
+      socketOkRef.current = true
+      // Re-subscribe to the live preview after a (re)connect.
+      if (previewIntentRef.current) socket.emit('neo:preview:start')
+    })
+    socket.on('disconnect', () => {
+      socketOkRef.current = false
+    })
 
     socket.on('neo:state', (state) => {
       setServerState(state)
-      if (Array.isArray(state.history)) setTaskHistory(state.history)
       const run = activeRunRef.current
       if (!run) return
       const approvalLabel = state.approval?.label || ''
@@ -602,55 +616,64 @@ export default function App() {
       )
     })
 
+    // Live browser preview frames (CDP screencast of the task tab).
+    socket.on('neo:frame', (frame) => {
+      if (!frame?.data) return
+      setPreviewFrame(`data:image/jpeg;base64,${frame.data}`)
+      setPreviewLive(true)
+      setPreviewError('')
+    })
+    socket.on('neo:preview:status', (s) => {
+      setPreviewLive(Boolean(s?.active))
+    })
+
     return () => {
+      socketOkRef.current = false
+      socketRef.current = null
       socket.close()
     }
   }, [])
 
-  // Load task history once (the socket keeps it fresh afterwards).
+  // Live browser preview: a single CDP screencast of the task tab streams
+  // frames over the socket while the preview is on. We subscribe on toggle and
+  // unsubscribe on hide/unmount; the server rebinds the stream to whatever task
+  // tab is active and never streams the Neo app tab.
   useEffect(() => {
-    ;(async () => {
-      try {
-        const data = await (await fetch('/api/tasks')).json()
-        if (Array.isArray(data.history)) setTaskHistory(data.history)
-      } catch {
-        // The server may not be running yet.
-      }
-    })()
-  }, [])
-
-  // Live browser preview: screenshots are taken only while the user has the
-  // preview switched on (product rule: screenshots on request only).
-  useEffect(() => {
-    if (!previewOn || !activeRun) return undefined
-    let alive = true
-    const tick = async () => {
+    const socket = socketRef.current
+    previewIntentRef.current = previewOn
+    if (!previewOn) {
+      socket?.emit('neo:preview:stop')
+      setPreviewLive(false)
+      return undefined
+    }
+    if (!socket) return undefined
+    setPreviewError('')
+    socket.emit('neo:preview:start')
+    // Snapshot fallback in case screencast can't start (e.g. non-Chromium).
+    const fallback = setTimeout(async () => {
+      if (previewLive || previewFrame) return
       try {
         const data = await (await fetch('/api/preview')).json()
-        if (!alive) return
-        if (data.ok) {
-          setPreviewUrl(data.url)
-          setPreviewError('')
-        } else {
-          setPreviewError(data.error || 'Preview unavailable.')
-        }
+        if (data.ok) setPreviewUrl(data.url)
+        else setPreviewError(data.error || 'Preview unavailable.')
       } catch {
-        if (alive) setPreviewError('Preview unavailable.')
+        setPreviewError('Preview unavailable.')
       }
-    }
-    tick()
-    const timer = setInterval(tick, 2500)
+    }, 2500)
     return () => {
-      alive = false
-      clearInterval(timer)
+      clearTimeout(fallback)
+      socket.emit('neo:preview:stop')
     }
-  }, [previewOn, activeRun])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewOn])
 
-  // While a run is active, follow the live steps reported by the server.
+  // Fallback for when the live socket is unavailable: follow the server's
+  // reported steps by polling (skipped entirely while the socket is connected).
   useEffect(() => {
     if (!activeRun) return
     const { chatId, messageId } = activeRun
     const timer = setInterval(async () => {
+      if (socketOkRef.current) return
       try {
         const data = await (await fetch('/api/status')).json()
         if (!data.running) return
@@ -667,7 +690,7 @@ export default function App() {
       } catch {
         // Ignore transient polling errors; the POST response handles failures.
       }
-    }, 350)
+    }, 800)
     return () => clearInterval(timer)
   }, [activeRun])
 
@@ -719,7 +742,8 @@ export default function App() {
       content: '',
       answer: '',
       links: [],
-      mode: 'ai',
+      mode: 'chat',
+      acted: false,
       timeline: [],
       paused: false,
       approval: null,
@@ -739,17 +763,35 @@ export default function App() {
     setActiveChatId(chatId)
     setInput('')
     setModelOpen(false)
+    // Preview stays off for plain chat — it only turns on once the assistant
+    // actually starts using the browser.
     setPreviewOn(false)
     setPreviewUrl('')
+    setPreviewFrame('')
+    setPreviewLive(false)
     setPreviewError('')
     progressSigRef.current = ''
+    previewSigRef.current = ''
     setActiveRun({ chatId, messageId: replyId })
+
+    // Prior turns of THIS chat are real context for the assistant — a greeting
+    // or a question should be answered, not turned into a browser task.
+    const history = existing
+      ? existing.messages
+          .filter((message) => message.role === 'user' || message.role === 'assistant')
+          .map((message) => ({
+            role: message.role,
+            text: message.role === 'user' ? message.text || '' : message.answer || message.text || '',
+          }))
+          .filter((entry) => entry.text)
+          .slice(-12)
+      : []
 
     try {
       const res = await fetch('/api/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: text, mode: 'ai' }),
+        body: JSON.stringify({ command: text, mode: 'chat', history }),
       })
       let data
       try {
@@ -780,7 +822,8 @@ export default function App() {
           content: data.content || '',
           answer: data.answer || '',
           links: data.links || [],
-          mode: data.mode || 'ai',
+          mode: data.mode || 'chat',
+          acted: Boolean(data.acted),
         }))
       )
     } catch (error) {
@@ -808,7 +851,10 @@ export default function App() {
     setEditingId(null)
     setInput('')
     setModelOpen(false)
-    setSidebarOpen(false)
+    // On large screens the sidebar is a persistent column — keep it open when
+    // switching chats. On small screens it overlays the chat, so close it to
+    // reveal the selected conversation.
+    if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
   }
 
   function startNewChat() {
@@ -958,6 +1004,8 @@ export default function App() {
       return
     }
     setPreviewUrl('')
+    setPreviewFrame('')
+    setPreviewLive(false)
     setPreviewError('')
     setPreviewOn(true)
   }
@@ -970,6 +1018,8 @@ export default function App() {
         approval: serverState?.approval || null,
         previewOn,
         previewUrl,
+        previewFrame,
+        previewLive,
         previewError,
         onPause: () => postJson('/api/pause'),
         onResume: () => postJson('/api/resume'),
@@ -1316,31 +1366,6 @@ export default function App() {
             </ul>
           )}
         </div>
-
-        {taskHistory.length > 0 && (
-          <>
-            <div className="px-2.5 pb-2 pt-4 text-[10px] font-medium uppercase tracking-[0.16em] text-neutral-600">
-              Tasks
-            </div>
-            <ul className="space-y-0.5">
-              {taskHistory.slice(0, 8).map((task) => (
-                <li key={task.id}>
-                  <button
-                    type="button"
-                    onClick={() => setInput(task.command)}
-                    title={`${task.command} — ${task.status}`}
-                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-neutral-500 transition hover:bg-neutral-900 hover:text-neutral-300"
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${TASK_STATUS_DOT[task.status] || 'bg-neutral-700'}`}
-                    />
-                    <span className="truncate">{task.command}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
 
         <p className="border-t border-neutral-900 px-2.5 pb-1 pt-3 text-[11px] text-neutral-600">
           Chat history is saved in this browser.

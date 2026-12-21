@@ -16,6 +16,7 @@ const path = require('path');
 
 const SCREENSHOTS_DIR = path.join(__dirname, 'screenshots');
 const PROFILE_DIR = path.join(__dirname, '.chrome-profile');
+const MAX_SCREENSHOTS = 30; // keep the newest N; older captures are pruned
 
 const SITES = {
   google: 'https://www.google.com',
@@ -156,11 +157,71 @@ async function launchBrowser(appUrl) {
     page = context.pages()[0] ?? (await context.newPage());
   }
 
-  session = { context, appPage, page };
+  session = { context, appPage, page, taskTabClosedByUser: false };
+  if (page && page !== appPage) watchTaskPage(page);
   context.on('close', () => {
     if (session && session.context === context) session = null;
   });
   return session;
+}
+
+// Origin (scheme://host:port) of a URL, or '' if unparseable. Used to recognise
+// the Neo app tab robustly even after redirects / HMR reloads change its path.
+function originOf(url) {
+  try {
+    const u = new URL(String(url || ''));
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return '';
+  }
+}
+
+// True when `page` is the Neo app tab, either by identity or by origin match.
+// This is the guard that stops automation from ever running on the chat UI.
+function isAppPage(page) {
+  if (!page || !session) return false;
+  if (page === session.appPage) return true;
+  const appOrigin = originOf(session.appPage ? safeUrl(session.appPage) : process.env.NEO_APP_URL);
+  if (!appOrigin) return false;
+  return originOf(safeUrl(page)) === appOrigin;
+}
+
+function safeUrl(page) {
+  try {
+    return page.url();
+  } catch {
+    return '';
+  }
+}
+
+// Re-identify the app tab among live pages (identity lost after a reload/close).
+function resolveAppPage(appUrl = null) {
+  if (!session) return null;
+  const pages = session.context.pages().filter((p) => !p.isClosed());
+  if (session.appPage && pages.includes(session.appPage)) return session.appPage;
+  const target = originOf(appUrl || process.env.NEO_APP_URL);
+  session.appPage =
+    pages.find((p) => originOf(safeUrl(p)) === target) ||
+    (!target ? pages[0] : null) ||
+    null;
+  return session.appPage;
+}
+
+// Watch a task page so that when the USER closes it by hand we drop focus back
+// to the Neo app tab instead of silently spawning a new task tab later.
+// (Our own closeTaskTab()/closeTabByIndex() detach first, so they don't trip it.)
+function watchTaskPage(page) {
+  if (!session || !page) return;
+  page.on('close', () => {
+    if (!session || session.page !== page) return;
+    // The user closed the tab we were tracking. Forget it and bring Neo forward
+    // so the next action/status check does not yank them onto a fresh task tab.
+    session.page = null;
+    session.taskTabClosedByUser = true;
+    if (session.appPage && !session.appPage.isClosed()) {
+      session.appPage.bringToFront().catch(() => {});
+    }
+  });
 }
 
 // Reuses the already-open Neo browser window if there is one (the user may have closed it).
@@ -169,10 +230,9 @@ async function getBrowser(appUrl = null) {
     try {
       const pages = session.context.pages();
       if (session.page && !pages.includes(session.page)) session.page = null;
-      if (session.appPage && !pages.includes(session.appPage)) session.appPage = null;
-      if (!session.appPage && appUrl) {
-        session.appPage = pages.find((tab) => tab.url().startsWith(appUrl)) || null;
-      }
+      // A task page that has become the app tab is invalid — never track it.
+      if (session.page && session.page === session.appPage) session.page = null;
+      resolveAppPage(appUrl);
       return session;
     } catch {
       session = null;
@@ -206,17 +266,62 @@ function getSession() {
 }
 
 // Returns the task page, opening a new tab beside the Neo tab when needed.
-async function ensureTaskPage() {
+// `startNew: true` is used at the START of a run: it reuses an existing task tab
+// if one is open, otherwise opens one AND brings it to the front. Without
+// startNew, we refuse to hijack the view — if the user closed the task tab we
+// stay on the Neo app tab and only reopen a tab once they start a new task.
+async function ensureTaskPage({ startNew = false } = {}) {
   if (!session) throw new Error('Browser session is not started.');
   const { context } = session;
   const pages = context.pages();
   if (session.page && !pages.includes(session.page)) session.page = null;
-  if (session.appPage && !pages.includes(session.appPage)) session.appPage = null;
-  if (!session.page) {
-    session.page = await context.newPage();
+  resolveAppPage(); // keep a reliable handle on the Neo tab
+
+  // If there is no task tab and the user closed the last one, do NOT silently
+  // open a new one or operate on the Neo app tab. Actions throw here (so they
+  // can never run against the chat UI); a fresh run calls startTaskTab() instead.
+  if (!session.page && session.taskTabClosedByUser && !startNew) {
+    throw new Error('The task tab was closed. Start a new task to continue.');
   }
-  await session.page.bringToFront().catch(() => {});
+
+  if (!session.page) {
+    // Re-adopt a live tab that is NOT the app tab, otherwise open a fresh one.
+    // Never let the task page alias the Neo app tab (that would run automation
+    // on the chat UI).
+    const spare = pages.find((p) => p !== session.appPage && !isAppPage(p));
+    session.page = spare || await context.newPage();
+    watchTaskPage(session.page);
+    session.taskTabClosedByUser = false;
+  }
+  // IMPORTANT: do NOT bring the task tab to the front on ordinary actions.
+  // The task runs in the background so the user can stay on the Neo tab while
+  // it clicks/types. Focus is only taken when the task tab is created by a
+  // brand-new run (startTaskTab) or when there is no Neo tab to protect.
+  if (!session.appPage) {
+    await session.page.bringToFront().catch(() => {});
+  }
+  // Final hard guard: the task page must never be the Neo app tab.
+  if (session.page === session.appPage || isAppPage(session.page)) {
+    session.page = await context.newPage();
+    watchTaskPage(session.page);
+  }
   return session.page;
+}
+
+// Called once at the start of a run. Ensures the task tab exists WITHOUT
+// stealing focus from the Neo tab, so a running task never yanks the user off
+// the chat view. Playwright drives the target tab over CDP regardless of which
+// tab is visually in front (verified: background clicks/navigations work), so
+// the task runs behind Neo and the user stays where they are.
+async function startTaskTab() {
+  return ensureTaskPage({ startNew: true });
+}
+
+// True when the user closed the task tab by hand and no new run has started.
+// The engine polls this alongside shouldStop() so a mid-run tab close becomes a
+// clean stop instead of an error surfaced from a failed action.
+function isTaskTabClosed() {
+  return Boolean(session && session.taskTabClosedByUser && !session.page);
 }
 
 // Closing keeps the Neo browser window alive; only the task tab goes away.
@@ -233,12 +338,33 @@ async function closeTaskTab() {
   await session.appPage.bringToFront().catch(() => {});
 }
 
+// Most recent live page that is not the Neo app tab (recovers if the page we
+// were tracking got closed, e.g. when a link opened and closed its own tab).
+function currentTaskPage() {
+  if (!session) return null;
+  const pages = session.context.pages().filter((p) => !p.isClosed());
+  if (session.page && !session.page.isClosed() && pages.includes(session.page) && !isAppPage(session.page)) {
+    return session.page;
+  }
+  // Never fall back to the Neo app tab.
+  const next = pages.find((p) => p !== session.appPage && !isAppPage(p)) || null;
+  if (next) session.page = next;
+  return next;
+}
+
 async function getPageInfo() {
-  if (!session || !session.page) return { title: '', url: '' };
+  const page = currentTaskPage();
+  if (!page) return { title: '', url: '' };
   try {
-    return { title: await session.page.title(), url: session.page.url() };
+    return { title: await page.title(), url: page.url() };
   } catch {
-    return { title: '', url: '' };
+    let url = '';
+    try {
+      url = page.url();
+    } catch {
+      // Page vanished between checks.
+    }
+    return { title: '', url };
   }
 }
 
@@ -365,9 +491,13 @@ async function clickElement(text) {
   await page.waitForTimeout(2000);
   const pages = context.pages();
   if (pages.length > pagesBefore) {
-    session.page = pages[pages.length - 1];
-    await session.page.bringToFront().catch(() => {});
-    await session.page.waitForLoadState('domcontentloaded').catch(() => {});
+    const opened = [...pages].reverse().find((p) => p !== session.appPage && !isAppPage(p));
+    if (opened) {
+      session.page = opened;
+      watchTaskPage(session.page);
+      // Adopt the new tab WITHOUT bringing it forward — keep the user on Neo.
+      await session.page.waitForLoadState('domcontentloaded').catch(() => {});
+    }
   }
 }
 
@@ -607,9 +737,13 @@ async function openSearchResult(index) {
 
   const pages = context.pages();
   if (pages.length > pagesBefore) {
-    session.page = pages[pages.length - 1];
-    page = session.page;
-    await page.bringToFront().catch(() => {});
+    const opened = [...pages].reverse().find((p) => p !== session.appPage && !isAppPage(p));
+    if (opened) {
+      session.page = opened;
+      page = session.page;
+      watchTaskPage(session.page);
+      // Adopt the new tab WITHOUT bringing it forward — keep the user on Neo.
+    }
   }
   await page.waitForLoadState('domcontentloaded').catch(() => {});
   await page.waitForTimeout(1500);
@@ -619,12 +753,29 @@ async function openSearchResult(index) {
 async function takeScreenshot() {
   const page = await ensureTaskPage();
   fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
-  await page.bringToFront().catch(() => {});
+  // No bringToFront: capture the background tab without stealing focus.
   await page.waitForLoadState('load', { timeout: 8000 }).catch(() => {});
   await page.waitForTimeout(1000);
   const file = `screenshot-${Date.now()}.png`;
   await page.screenshot({ path: path.join(SCREENSHOTS_DIR, file) });
+  pruneScreenshots();
   return file;
+}
+
+// Keep the screenshots directory bounded: delete all but the newest
+// MAX_SCREENSHOTS. Best-effort — never throw into a run.
+function pruneScreenshots() {
+  try {
+    const files = fs.readdirSync(SCREENSHOTS_DIR)
+      .filter((f) => /^screenshot-\d+\.png$/.test(f))
+      .map((f) => ({ f, n: Number(f.match(/\d+/)[0]) }))
+      .sort((a, b) => b.n - a.n);
+    for (const { f } of files.slice(MAX_SCREENSHOTS)) {
+      fs.unlinkSync(path.join(SCREENSHOTS_DIR, f));
+    }
+  } catch {
+    // Pruning is housekeeping only.
+  }
 }
 
 // Read page: extract the relevant visible text from the page.
@@ -727,7 +878,9 @@ async function openNewTab(url = null) {
     page = await context.newPage();
   }
   session.page = page;
-  await page.bringToFront().catch(() => {});
+  watchTaskPage(page);
+  // Background tab: do not steal focus from Neo.
+  if (!session.appPage) await page.bringToFront().catch(() => {});
   if (url) {
     await page.goto(resolveUrl(url), { waitUntil: 'domcontentloaded', timeout: 60000 });
     await dismissConsent(page);
@@ -741,8 +894,13 @@ async function switchTaskTab(index) {
   const pages = session.context.pages();
   const target = pages[Number(index) - 1];
   if (!target) throw new Error(`There is no tab #${index} (${pages.length} tab${pages.length === 1 ? '' : 's'} open).`);
+  if (target === session.appPage || isAppPage(target)) {
+    throw new Error(`Tab #${index} is the Neo app tab and cannot be used as a task tab.`);
+  }
   session.page = target;
-  await target.bringToFront().catch(() => {});
+  watchTaskPage(target);
+  // Switching the tracked tab stays in the background to keep the user on Neo.
+  if (!session.appPage) await target.bringToFront().catch(() => {});
   await target.waitForLoadState('domcontentloaded').catch(() => {});
 }
 
@@ -807,8 +965,8 @@ async function getPageLinks(limit = 8) {
 
 // Compact snapshot of visible interactive elements for the AI planner/replanner.
 async function getPageSnapshot(maxElements = 40) {
-  const page = session?.page;
-  if (!page || page.isClosed() || page.url() === 'about:blank') {
+  const page = currentTaskPage();
+  if (!page || page.url() === 'about:blank') {
     return { url: '', title: '', elements: [] };
   }
   try {
@@ -844,6 +1002,91 @@ async function getPageSnapshot(maxElements = 40) {
   }
 }
 
+// ---- Live preview (CDP screencast) --------------------------------------
+// Streams JPEG frames of the CURRENT TASK TAB (never the Neo app tab) as the
+// page changes. One screencast per process; it is (re)bound to whichever task
+// tab is active. Frames arrive as { data(base64 JPEG), url, ts }.
+let screencast = null; // { page, cdp, onFrame, rebind }
+
+async function bindScreencastTo(page, onFrame, quality = 55) {
+  if (!page || page.isClosed()) return null;
+  const context = page.context();
+  const cdp = await context.newCDPSession(page);
+  let ok = false;
+  cdp.on('Page.screencastFrame', async ({ data, sessionId }) => {
+    try { await cdp.send('Page.screencastFrameAck', { sessionId }); } catch { /* ignore */ }
+    if (ok && typeof onFrame === 'function') {
+      try { onFrame({ data, url: safeUrl(page), ts: Date.now() }); } catch { /* listener errors never break streaming */ }
+    }
+  });
+  await cdp.send('Page.startScreencast', {
+    format: 'jpeg',
+    quality,
+    maxWidth: 1280,
+    maxHeight: 800,
+    everyNthFrame: 1,
+  }).catch(() => {});
+  ok = true;
+  return { page, cdp, onFrame, quality };
+}
+
+// Start (or reuse) the live screencast of the current task tab.
+async function startPreview(onFrame, { quality = 55 } = {}) {
+  if (!session) return false;
+  try { resolveAppPage(); } catch { /* ignore */ }
+  // Only stream an existing task tab — do not spawn one just for preview.
+  const page = session.page;
+  if (!page || page.isClosed() || isAppPage(page)) return false; // never stream the chat UI
+
+  // Reuse an existing stream if it is already bound to this same page.
+  if (screencast && screencast.page === page && !screencast.page.isClosed()) {
+    screencast.onFrame = onFrame;
+    return true;
+  }
+
+  await stopPreview();
+  try {
+    screencast = await bindScreencastTo(page, onFrame, quality);
+    if (!screencast) return false;
+    // If the task tab is swapped later (link opens a tab, tab switch), rebind.
+    const generation = screencast;
+    screencast.rebind = setInterval(async () => {
+      try {
+        if (screencast !== generation) return; // stopped/replaced meanwhile
+        resolveAppPage();
+        const active = session?.page;
+        if (active && !active.isClosed() && screencast && screencast.page !== active && !isAppPage(active)) {
+          const onFrameRef = screencast.onFrame;
+          const next = await bindScreencastTo(active, onFrameRef, screencast.quality);
+          if (!next || screencast !== generation) { if (next) next.cdp?.detach().catch(() => {}); return; }
+          const timer = screencast.rebind;
+          screencast.cdp?.send('Page.stopScreencast').catch(() => {});
+          screencast = next;
+          screencast.rebind = timer;
+        }
+      } catch { /* keep the current stream alive */ }
+    }, 1500);
+    if (screencast.rebind && screencast.rebind.unref) screencast.rebind.unref();
+    return true;
+  } catch {
+    screencast = null;
+    return false;
+  }
+}
+
+async function stopPreview() {
+  if (!screencast) return;
+  const current = screencast;
+  screencast = null;
+  if (current.rebind) clearInterval(current.rebind);
+  try { await current.cdp?.send('Page.stopScreencast'); } catch { /* ignore */ }
+  try { await current.cdp?.detach(); } catch { /* ignore */ }
+}
+
+function isPreviewActive() {
+  return Boolean(screencast);
+}
+
 module.exports = {
   // session
   getBrowser,
@@ -851,6 +1094,8 @@ module.exports = {
   closeBrowser,
   getSession,
   ensureTaskPage,
+  startTaskTab,
+  isTaskTabClosed,
   closeTaskTab,
   getPageInfo,
   // actions
@@ -874,6 +1119,11 @@ module.exports = {
   getPageSnapshot,
   isVerificationPage,
   waitForVerification,
+  isAppPage,
+  resolveAppPage,
+  startPreview,
+  stopPreview,
+  isPreviewActive,
   // shared
   resolveUrl,
   SCREENSHOTS_DIR,

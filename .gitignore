@@ -5,3 +5,5 @@ dist/
 screenshots/
 neo-ai-config.json
 neo-history.json
+# Throwaway benchmark/scratch scripts (may read live keys)
+bench_*.js

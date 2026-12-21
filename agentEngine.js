@@ -14,7 +14,8 @@ const { isSensitiveAction } = require('./toolRegistry');
 const { runActions, StopError } = require('./automation');
 const {
   getBrowser,
-  ensureTaskPage,
+  startTaskTab,
+  isTaskTabClosed,
   getPageInfo,
   getPageSnapshot,
   getPageLinks,
@@ -30,6 +31,13 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Every bundled provider adapter accepts native tool schemas, so the system
+// prompt can drop per-tool descriptions (they travel with the tools instead).
+// Kept as a function so a future text-only adapter can opt out by provider id.
+function hasNativeTools(config) {
+  return Boolean(config && config.provider);
+}
+
 function actionSignature(action) {
   try {
     return JSON.stringify(action);
@@ -40,9 +48,11 @@ function actionSignature(action) {
 
 // Real observation of the computer state: URL, title, visible interactive
 // elements, and the open tabs when there is more than one.
-async function takeObservation() {
-  const info = await getPageInfo();
+// `known` lets a caller pass an already-fetched {url, title} (e.g. from the
+// action result) so we skip a redundant getPageInfo() round-trip.
+async function takeObservation(known = null) {
   const snap = await getPageSnapshot(OBSERVATION_ELEMENTS);
+  const info = known || await getPageInfo().catch(() => ({ url: '', title: '' }));
   const observation = {
     url: info.url || snap.url || '',
     title: (info.title || snap.title || '').slice(0, 120),
@@ -93,7 +103,9 @@ async function runAgentCommand(command, {
   approveAction = null,
   memory = [],
 } = {}) {
-  if (shouldStop()) throw new StopError();
+  // A user closing the task tab mid-run is a clean stop, not a failed step.
+  const stopNow = () => shouldStop() || isTaskTabClosed();
+  if (stopNow()) throw new StopError();
   const config = ai.getRuntimeConfig();
   const emit = (event) => {
     try {
@@ -115,7 +127,7 @@ async function runAgentCommand(command, {
     }
     throw error;
   }
-  await ensureTaskPage();
+  await startTaskTab(); // focus/create the task tab deliberately at run start
 
   const steps = [];        // checklist labels shown in the UI
   const log = [];          // execution facts for the final report
@@ -133,9 +145,9 @@ async function runAgentCommand(command, {
   emit({ type: 'status', label: 'Creating an execution plan…' });
 
   for (let i = 0; i < maxIterations; i++) {
-    if (shouldStop()) throw new StopError();
+    if (stopNow()) throw new StopError();
     await isPaused(); // resolves only when not paused (stop still wins)
-    if (shouldStop()) throw new StopError();
+    if (stopNow()) throw new StopError();
     if (Date.now() > deadline) {
       emit({ type: 'error', label: 'Task time limit reached.' });
       log.push({ step: 'budget', status: 'error', error: 'Task time limit reached.' });
@@ -143,13 +155,20 @@ async function runAgentCommand(command, {
     }
 
     emit({ type: 'status', label: `Thinking — step ${i + 1} of ${maxIterations}…` });
-    const messages = promptManager.buildDecisionMessages({ command, turns, config, memory });
+    // When the provider gets native tool schemas, the system prompt only needs
+    // tool names (descriptions already travel with the tools). This keeps the
+    // resent system block small across every turn.
+    const messages = promptManager.buildDecisionMessages({
+      command, turns, config, memory, toolDescriptions: !hasNativeTools(config),
+    });
 
     let decision;
     try {
-      decision = await ai.decideNextAction(messages, { config, shouldStop });
+      // Task automation keeps the strict act-or-done protocol; conversational
+      // replies are handled by chatEngine for normal chat messages.
+      decision = await ai.decideNextAction(messages, { config, shouldStop, conversational: false });
     } catch (error) {
-      if (shouldStop()) throw new StopError();
+      if (stopNow()) throw new StopError();
       failures += 1;
       const msg = `The AI decision request failed: ${error.message}`;
       log.push({ step: 'decide', status: 'error', error: msg });
@@ -205,7 +224,7 @@ async function runAgentCommand(command, {
       if (sensitive) {
         emit({ type: 'approval', label: `Confirmation needed: ${label}` });
         const verdict = await approveAction(action, sensitive);
-        if (shouldStop()) throw new StopError();
+        if (stopNow()) throw new StopError();
         if (verdict !== 'approved') {
           turns.push({
             decision,
@@ -238,16 +257,16 @@ async function runAgentCommand(command, {
       failures = 0;
       if (part.screenshotFile) shotFile = part.screenshotFile;
       if (part.read) readResult = part.read;
-      lastInfo = { title: part.title, url: part.url };
-
-      const page = await takeObservation();
+      // Reuse the action's own page info instead of fetching it again — the
+      // DOM snapshot still runs once to capture the post-action elements.
+      const page = await takeObservation({ url: part.url, title: part.title });
       lastInfo = { title: page.title, url: page.url };
       turns.push({ decision, step: label, status: 'ok', page, result: summarizeResult(part, action) });
       log.push({ step: label, status: 'ok', url: page.url });
       emit({ type: 'result', label, status: 'ok', url: page.url });
       // Focus stays on the task tab (never switched back to Neo).
     } catch (error) {
-      if (error instanceof StopError || shouldStop()) throw new StopError();
+      if (error instanceof StopError || stopNow()) throw new StopError();
       failures += 1;
       const sig = actionSignature(action);
       const count = (failureCounts.get(sig) || 0) + 1;
@@ -277,7 +296,9 @@ async function runAgentCommand(command, {
 
   // Gather final evidence — the report must be based on real execution.
   const finalObservation = await takeObservation().catch(() => null);
-  if (finalObservation) lastInfo = { title: finalObservation.title, url: finalObservation.url };
+  if (finalObservation && (finalObservation.title || finalObservation.url)) {
+    lastInfo = { title: finalObservation.title, url: finalObservation.url };
+  }
   const links = await getPageLinks(8).catch(() => []);
 
   let answer = '';
@@ -293,7 +314,7 @@ async function runAgentCommand(command, {
       finalMessage,
     }, { config, shouldStop });
   } catch (error) {
-    if (shouldStop()) throw new StopError();
+    if (stopNow()) throw new StopError();
     const count = steps.length;
     answer = finalMessage || (done
       ? `Completed ${count} action${count === 1 ? '' : 's'}. Last page: ${lastInfo.title || lastInfo.url || 'the task tab'}.`

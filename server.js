@@ -8,8 +8,9 @@ const http = require('http');
 const { Server } = require('socket.io');
 const { runCommand, openApp, closeBrowser, StopError } = require('./automation');
 const { runAgentCommand } = require('./agentEngine');
+const { runChatMessage } = require('./chatEngine');
 const { describeAIAction } = require('./aiPlan');
-const { takeScreenshot } = require('./controller');
+const { takeScreenshot, isTaskTabClosed, startPreview, stopPreview, isPreviewActive } = require('./controller');
 const taskManager = require('./taskManager');
 const ai = require('./ai');
 
@@ -47,6 +48,11 @@ function statePayload() {
 
 function broadcastState() {
   io.emit('neo:state', statePayload());
+  // If someone is watching the live preview but the screencast isn't bound yet
+  // (e.g. the task tab did not exist when they subscribed), try to (re)bind it.
+  if (preview.viewers.size > 0 && !isPreviewActive() && taskManager.isRunning()) {
+    ensurePreviewStream().catch(() => {});
+  }
 }
 
 function pushEvent(event) {
@@ -55,9 +61,50 @@ function pushEvent(event) {
   return stored;
 }
 
+// ---- Live preview over Socket.IO -----------------------------------------
+// A single CDP screencast of the current task tab is shared by all viewers.
+// Frames are throttled and only broadcast while at least one client watches.
+const preview = { viewers: new Set(), startedAt: 0, lastFrameAt: 0 };
+const PREVIEW_FPS_MS = 200; // ~5 fps ceiling, keeps bandwidth + CPU low
+
+async function ensurePreviewStream() {
+  if (preview.viewers.size === 0) return;
+  if (isPreviewActive()) return;
+  const ok = await startPreview((frame) => {
+    const now = Date.now();
+    if (now - preview.lastFrameAt < PREVIEW_FPS_MS) return;
+    preview.lastFrameAt = now;
+    io.emit('neo:frame', frame);
+  });
+  if (ok) preview.startedAt = Date.now();
+}
+
+async function maybeStopPreviewStream() {
+  if (preview.viewers.size === 0) {
+    await stopPreview();
+    preview.startedAt = 0;
+  }
+}
+
 io.on('connection', (socket) => {
   // Send the full current snapshot so a late joiner sees everything.
   socket.emit('neo:state', statePayload());
+
+  socket.on('neo:preview:start', async () => {
+    preview.viewers.add(socket.id);
+    await ensurePreviewStream();
+    socket.emit('neo:preview:status', { active: isPreviewActive() });
+  });
+
+  socket.on('neo:preview:stop', async () => {
+    preview.viewers.delete(socket.id);
+    await maybeStopPreviewStream();
+  });
+
+  socket.on('disconnect', async () => {
+    preview.viewers.delete(socket.id);
+    await maybeStopPreviewStream();
+  });
 });
 
 app.get('/api/status', (req, res) => {
@@ -73,8 +120,17 @@ app.post('/api/run', async (req, res) => {
     return res.status(409).json({ ok: false, error: 'A command is already running.' });
   }
 
-  // AI is the default; rules remain available as an explicit fallback.
-  const requestedMode = req.body?.mode === 'rules' ? 'rules' : 'ai';
+  // Modes: 'chat' (default — a normal assistant that can use the browser when
+  // asked), 'task' (force the Observe→Think→Act→Verify automation loop), and
+  // 'rules' (deterministic parser). The UI sends the conversation history so
+  // chat messages are real context instead of fresh commands.
+  const requestedMode = ['task', 'rules'].includes(req.body?.mode) ? req.body.mode : 'chat';
+  const history = Array.isArray(req.body?.history)
+    ? req.body.history
+        .filter((entry) => entry && (entry.role === 'user' || entry.role === 'assistant') && typeof entry.text === 'string')
+        .slice(-12)
+        .map((entry) => ({ role: entry.role, text: entry.text.slice(0, 6000) }))
+    : [];
   const task = taskManager.startTask({ command, mode: requestedMode });
   taskManager.setStatus(taskManager.STATUS.PLANNING);
   broadcastState();
@@ -95,25 +151,23 @@ app.post('/api/run', async (req, res) => {
     taskManager.setStatus(taskManager.STATUS.RUNNING);
     broadcastState();
 
-    const result = requestedMode === 'ai'
-      ? await runAgentCommand(command, {
-          appUrl: APP_URL,
-          onStep,
-          onPlan,
-          onEvent: pushEvent,
-          shouldStop,
-          isPaused: taskManager.waitWhilePaused,
-          memory: taskManager.getHistory(),
-          approveAction: async (action, sensitive) => {
-            const label = describeAIAction(action);
-            pushEvent({ at: Date.now(), type: 'approval', label: `Confirmation needed: ${label}` });
-            broadcastState();
-            const verdict = await taskManager.requestApproval(action, sensitive, label);
-            broadcastState();
-            return verdict;
-          },
-        })
-      : await runCommand(command, { appUrl: APP_URL, onStep, shouldStop });
+    const approveAction = async (action, sensitive) => {
+      const label = describeAIAction(action);
+      broadcastState();
+      const verdict = await taskManager.requestApproval(action, sensitive, label);
+      broadcastState();
+      return verdict;
+    };
+    const hooks = { appUrl: APP_URL, onStep, onPlan, onEvent: pushEvent, shouldStop, isPaused: taskManager.waitWhilePaused, approveAction };
+
+    let result;
+    if (requestedMode === 'task') {
+      result = await runAgentCommand(command, { ...hooks, memory: taskManager.getHistory() });
+    } else if (requestedMode === 'chat') {
+      result = await runChatMessage(command, { ...hooks, history, memory: taskManager.getHistory() });
+    } else {
+      result = await runCommand(command, { appUrl: APP_URL, onStep, shouldStop });
+    }
 
     const completed = result.completed !== false;
     taskManager.setStatus(completed ? taskManager.STATUS.COMPLETED : taskManager.STATUS.FAILED, { result });
@@ -129,18 +183,21 @@ app.post('/api/run', async (req, res) => {
       answer: result.answer || '',
       links: result.links || [],
       plan: result.plan || null,
-      mode: requestedMode,
+      mode: result.mode || requestedMode,
+      acted: Boolean(result.acted),
       completed,
       timeline: taskManager.getTask()?.timeline || [],
       taskId: task.id,
     });
   } catch (error) {
     if (error instanceof StopError || taskManager.shouldStop()) {
-      taskManager.setStatus(taskManager.STATUS.CANCELLED, { error: 'Stopped by user.' });
+      const closedTab = !taskManager.shouldStop() && isTaskTabClosed();
+      const stopMessage = closedTab ? 'Task tab was closed.' : 'Stopped by user.';
+      taskManager.setStatus(taskManager.STATUS.CANCELLED, { error: stopMessage });
       broadcastState();
       return res.json({
         ok: false,
-        error: 'Stopped by user.',
+        error: stopMessage,
         stopped: true,
         steps: taskManager.getTask()?.steps || [],
         timeline: taskManager.getTask()?.timeline || [],
@@ -205,6 +262,7 @@ app.get('/api/tasks', (req, res) => {
 
 // On-demand live browser preview (screenshots happen only when the user
 // asks for the preview, per the product rules).
+// Snapshot fallback (kept for clients that don't use the live socket stream).
 app.get('/api/preview', async (req, res) => {
   try {
     const file = await takeScreenshot();

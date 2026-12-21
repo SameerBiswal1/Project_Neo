@@ -130,11 +130,15 @@ function isSensitiveAction(action) {
   return null;
 }
 
-// Compact one-line-per-tool summary for the system prompt.
-function toolSummary() {
+// One-line-per-tool summary for the system prompt. When the full schemas are
+// already sent natively (tool-calling providers), `full=false` produces a
+// names-only list so the prompt doesn't repeat descriptions every turn.
+function toolSummary(full = true) {
   return TOOLS.map((tool) => {
     const args = Object.keys(tool.properties || {}).join(', ');
-    return `- ${tool.name}(${args}) — ${tool.description}`;
+    return full
+      ? `- ${tool.name}(${args}) — ${tool.description}`
+      : `- ${tool.name}(${args})`;
   }).join('\n');
 }
 
