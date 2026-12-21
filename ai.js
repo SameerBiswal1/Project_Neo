@@ -257,6 +257,42 @@ A previous step failed. Look at the failed step, error message, and the current 
 // and the observation history, ask the model for its next decision. Uses the
 // provider's native tool calling when available and falls back to the JSON
 // decision protocol whenever the model answers with prose instead.
+// Recover a tool call that a model printed as text: name(arg) or name(k="v").
+// Returns { action, ... } in the JSON-protocol shape, or null when the text is
+// prose. Deliberately strict so ordinary sentences never match.
+function parseToolEcho(text) {
+  const m = /^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\(([^()]{0,300})\)\s*$/.exec(String(text || ''));
+  if (!m) return null;
+  const [, name, rawArgs] = m;
+  const known = new Set(toProviderTools().map((tool) => tool.function?.name || tool.name));
+  if (!known.has(name)) return null;
+  const action = { action: name };
+  const inner = rawArgs.trim();
+  if (!inner) return action;
+  // JSON object form: name({"url":"…"})
+  if (inner.startsWith('{')) {
+    try {
+      const args = JSON.parse(inner);
+      return args && typeof args === 'object' ? { ...action, ...args } : null;
+    } catch {
+      return null;
+    }
+  }
+  // Positional form: name(down) -> first schema property; name(url=…) pairs.
+  const pairs = [...inner.matchAll(/([a-zA-Z_][\w]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,]+))/g)];
+  if (pairs.length) {
+    for (const p of pairs) action[p[1]] = (p[2] ?? p[3] ?? p[4] ?? '').trim();
+    return action;
+  }
+  const first = inner.replace(/^["']|["']$/g, '').trim();
+  // A bare value only makes sense as the tool's first declared property.
+  const schema = toProviderTools().find((tool) => (tool.function?.name || tool.name) === name);
+  const props = Object.keys(schema?.function?.parameters?.properties || schema?.parameters?.properties || {});
+  if (!first || !props.length) return null;
+  action[props[0]] = first;
+  return action;
+}
+
 function toolCallToDecision(call) {
   if (call.name === 'done') {
     return { decision: 'done', message: String(call.args?.message || 'Task complete.').slice(0, 600) };
@@ -323,6 +359,13 @@ async function decideNextAction(messages, { config = loadConfig(), shouldStop = 
     if (conversational && result?.text && result.text.trim()) {
       const text = result.text.trim();
       const looksLikeProtocol = /^\s*\{/.test(text) && (text.includes('"action"') || text.includes('"decisions"') || text.includes('"decision"'));
+      // Some models (qwen2.5 under Ollama especially) emit a call as TEXT
+      // instead of a native tool_call: "scroll(down)", "scroll(direction=\"down\")".
+      // Treat it as the call the model meant, rather than a reply. A quoted
+      // string of prose must not be misread, so only exact single-call shapes
+      // qualify and anything ending in sentence punctuation is rejected.
+      const echo = parseToolEcho(text);
+      if (echo) return { decision: 'act', action: echo, reason: '' };
       if (!looksLikeProtocol) {
         return { kind: 'reply', message: text };
       }

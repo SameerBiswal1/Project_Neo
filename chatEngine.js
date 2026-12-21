@@ -37,15 +37,22 @@ const OBSERVATION_ELEMENTS = 30;
 // of calling a tool ("Sure, opening YouTube now.") — a lie, since nothing
 // happened. Detect that an action was asked for, so the engine can retry with
 // a strict instruction to actually use the tool.
-const ACTION_INTENT = /\b(open|go to|goto|visit|load|launch|browse to|navigate to|show me|take me to|pull up)\b/i;
+// Every in-page verb matters, not just navigation: "scroll down", "click the
+// button" and "type this in the box" were all invisible to this check, so a
+// prose "done" was accepted as the answer and nothing ran.
+const ACTION_INTENT = /\b(open|go to|goto|visit|load|launch|browse to|navigate to|show me|take me to|pull up|scroll|click|press|tap|type|fill|enter|submit|select|choose|check|uncheck|search|find|download|close(?!\s+the\s+chat)|reload|refresh|zoom|drag|scroll)\b/i;
 const CONVERSATIONAL = /\b(how|why|what|who|when|where|explain|summar|describe|tell me about|difference|meaning|opinion|think|remember)\b/i;
+// A follow-up that means "repeat the previous action". It has no action verb of
+// its own, so it needs an explicit entry or the guard never engages.
+const REPEAT_INTENT = /^\s*(do it again|again|once more|one more time|repeat( that)?|same again|try again|do that again)\s*[.!]?\s*$/i;
 // Local models often prefix prose with the step they *wanted* to take
 // ("Loading https://www.youtube.com/?themeRefresh=1") — loading/navigating/
 // opening all claim progress, so they count as claims.
-const ACTION_CLAIM = /\b(opening|opened|loading|loaded|navigat(?:ed|ing)|going to|heading to|taking you|i'?ll open|i will open|let me open|here (?:you are|we are)|i'?m on|you'?re on|you are on|now open(?:ed)?|https?:\/\/)\b/i;
+const ACTION_CLAIM = /\b(opening|opened|loading|loaded|navigat(?:ed|ing)|going to|heading to|taking you|i'?ll open|i will open|let me open|here (?:you are|we are)|i'?m on|you'?re on|you are on|now open(?:ed)?|https?:\/\/|scroll(?:ed|ing|s)?|click(?:ed|ing|s)?|typ(?:ed|ing)|fill(?:ed|ing)?|press(?:ed|ing)?|select(?:ed|ing)?|submitt(?:ed|ing))\b|\b(done|already (?:scrolled|clicked|typed|opened|did))\b/i;
 
 function looksLikeActionRequest(text) {
   const value = String(text || '');
+  if (REPEAT_INTENT.test(value)) return true;
   const sentences = value.split(/[.!?\n]/).map((s) => s.trim()).filter(Boolean);
   const actionable = sentences.filter((s) => ACTION_INTENT.test(s) && !CONVERSATIONAL.test(s));
   return actionable.length > 0;
@@ -68,6 +75,32 @@ function toolEcho(calls) {
     content: '',
     tool_calls: calls.map((call) => ({ function: { name: call.name, arguments: call.args || {} } })),
   };
+}
+
+// A concrete example of the call this message is asking for. Small local
+// models follow a shown call far more reliably than "use the right tool".
+// Falls back to a generic hint when the request has no obvious shape.
+function expectedCallHint(message, lastAction = null) {
+  const text = String(message || '').toLowerCase();
+  if (/\bdo it again|\bagain\b|\brepeat\b|\bonce more\b|\bone more time\b|\bsame again\b/.test(text)) {
+    // "do it again" means the action that actually ran, so echo it back exactly
+    // instead of guessing: repeating a click as a scroll is worse than useless.
+    if (lastAction) {
+      const { action, ...args } = lastAction;
+      const pairs = Object.entries(args).map(([k, v]) => `${k}="${String(v).replace(/"/g, "'")}"`).join(', ');
+      return `${action}(${pairs})`;
+    }
+    return 'scroll(direction="down")';
+  }
+  const dir = /\b(up|down|top|bottom|left|right)\b/.exec(text)?.[1];
+  if (/\bscroll/.test(text)) return `scroll(direction="${dir || 'down'}")`;
+  const site = /\b(?:open|go to|visit)\s+([a-z0-9.-]+\.[a-z]{2,})/i.exec(message)?.[1];
+  if (site) return `navigate(url="https://${site}")`;
+  const query = /\b(?:search(?: for)?|find)\s+(.+)$/i.exec(message)?.[1];
+  if (query) return `search(query="${query.trim().replace(/"/g, "'")}")`;
+  const key = /\bpress\s+(\w+)/i.exec(message)?.[1];
+  if (key) return `pressKey(key="${key.toLowerCase()}")`;
+  return 'the single tool that matches the request, with its arguments filled in';
 }
 
 function isRequestFailed(error) {
@@ -152,6 +185,7 @@ async function runChatMessage(message, {
   const decisions = []; // raw assistant decisions (for the provider history)
   const steps = [];
   const plan = [];
+  let actedThisMessage = 0; // actions run since this message arrived
   const links = [];
   let screenshotFile = null;
   let readInfo = null;
@@ -227,15 +261,21 @@ async function runChatMessage(message, {
       // Exception: the user explicitly asked for a browser action and the
       // model only TALKED about it. Push exactly once, with the forced
       // instruction, before accepting the prose as the answer.
-      if (!forced && plan.length === 0 && wantsAction && claimsActionWithoutDoing(reply)) {
+      // `plan` is the whole conversation, so counting it here meant the guard
+      // only ever fired on the first action of a session: after one scroll,
+      // "scroll again" was accepted as prose. Ask whether THIS message has
+      // produced any action yet instead.
+      if (!forced && actedThisMessage === 0 && wantsAction && claimsActionWithoutDoing(reply)) {
         forced = true;
         answer = reply;
         transcript.push({ role: 'assistant', content: reply });
         transcript.push({
           role: 'user',
           content: JSON.stringify({
-            error: 'You described the action in words, but no tool was called — nothing happened in the browser.',
-            instruction: `Actually perform the user's request now by calling the correct tool (for \"open <site>\", call navigate with the full URL including https://). Do not reply with text this time.`,
+            error: 'You described the action in words, but no tool was called, so nothing happened in the browser.',
+            // Naming the exact call is what makes small local models comply;
+            // a general "use the tool" just gets paraphrased again.
+            instruction: `Call the tool for this request now. Reply with ONLY the call, no prose: ${expectedCallHint(message, plan[plan.length - 1])}.`,
           }),
         });
         emit({ type: 'status', label: 'Taking action in the browser…' });
@@ -297,6 +337,7 @@ async function runChatMessage(message, {
     const index = steps.length;
     steps.push(label);
     plan.push(action);
+    actedThisMessage += 1;
     onStep(label, index, index + 1);
     onPlan([...steps]);
     emit({ type: 'action', label, detail: JSON.stringify(action), index });
