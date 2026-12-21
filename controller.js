@@ -164,6 +164,39 @@ function rememberSandboxDisabled() {
   }
 }
 
+// "Stealth" flag that makes Chrome's automation-Controlled blink flag look
+// untouched by CDP. It is ALSO an unsupported command-line flag, so Chrome
+// prints its own banner for it — the warning simply moved from --no-sandbox to
+// this one once the sandbox came back on.
+//
+// Default: OFF (no banner, no picker when the user is signed into Chrome).
+// Set NEO_CHROME_STEALTH=1 (or chromeStealth:true in neo-ai-config.json) to
+// turn it back on if a site starts serving CAPTCHAs / bot checks.
+function stealthEnabled() {
+  if (typeof process.env.NEO_CHROME_STEALTH === 'string') {
+    return !['0', 'false', 'no', 'off'].includes(process.env.NEO_CHROME_STEALTH.trim().toLowerCase());
+  }
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) || {}; } catch { /* defaults */ }
+  return saved.chromeStealth === true;
+}
+
+// Chrome launch options shared by the normal path and the sandbox fallback.
+function launchOptions({ sandbox, stealth }) {
+  return {
+    channel: 'chrome',
+    headless: false,
+    viewport: null,
+    // true keeps Chrome's sandbox (no --no-sandbox banner).
+    chromiumSandbox: sandbox,
+    // Drops Playwright's "Chrome is being controlled by automated test
+    // software" infobar. Hidden by default args, not by an extra flag, so it
+    // does not trigger the unsupported-flag banner.
+    ignoreDefaultArgs: ['--enable-automation'],
+    args: stealth ? ['--disable-blink-features=AutomationControlled'] : undefined,
+  };
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Windows can report "browser has been closed" while antivirus/Defender scans
@@ -184,31 +217,21 @@ async function launchWithRetries(options, attempts = 3) {
 }
 
 async function launchBrowser(appUrl) {
-  // A persistent profile + hidden automation flags keeps Google from showing its CAPTCHA page.
+  // A persistent profile keeps site logins; the behaviour below is what keeps
+  // Google from showing its CAPTCHA page:
+  //   - ignoreDefaultArgs drops --enable-automation (playwright's infobar) but
+  //     Playwright still sets the WebDriver-like markers through CDP;
+  //   - the stealth flag is optional now (on: fewer bot checks, extra banner).
   // channel: 'chrome' uses the Chrome installed on this PC; headless: false keeps it visible.
   const useSandbox = sandboxEnabled();
-  const context = await launchWithRetries({
-    channel: 'chrome',
-    headless: false,
-    viewport: null,
-    // true keeps Chrome's sandbox → no "unsupported command-line flag" banner.
-    chromiumSandbox: useSandbox,
-    ignoreDefaultArgs: ['--enable-automation'],
-    args: ['--disable-blink-features=AutomationControlled'],
-  }).catch(async (error) => {
+  const useStealth = stealthEnabled();
+  const context = await launchWithRetries(launchOptions({ sandbox: useSandbox, stealth: useStealth })).catch(async (error) => {
     if (!useSandbox) throw error;
     // Don't leave the user with a dead app: if Chrome truly cannot run with
     // the sandbox here, fall back once and say why.
     console.log(`Chrome could not start with the sandbox enabled (${error.message}). Retrying with --no-sandbox and remembering that choice.`);
     rememberSandboxDisabled();
-    return launchWithRetries({
-      channel: 'chrome',
-      headless: false,
-      viewport: null,
-      chromiumSandbox: false,
-      ignoreDefaultArgs: ['--enable-automation'],
-      args: ['--disable-blink-features=AutomationControlled'],
-    });
+    return launchWithRetries(launchOptions({ sandbox: false, stealth: useStealth }));
   });
 
   let appPage = null;
@@ -1156,6 +1179,7 @@ function isPreviewActive() {
 module.exports = {
   // session
   sandboxEnabled,
+  stealthEnabled,
   getBrowser,
   openApp,
   closeBrowser,
