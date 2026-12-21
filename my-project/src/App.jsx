@@ -183,30 +183,6 @@ function formatTime(at) {
   }
 }
 
-const ACTIVITY_STAGES = ['Planning', 'Observing', 'Executing', 'Verifying']
-
-function stageIndexForEvent(event) {
-  if (Number.isInteger(event.stageIndex)) return event.stageIndex
-  const label = String(event.label || '').toLowerCase()
-  if (event.type === 'action' || /taking action|executing/i.test(label)) return 2
-  if (event.type === 'result' || event.type === 'done' || /verif|reporting the actual|completing the request/i.test(label)) return 3
-  if (/observ|browser state captured|page observed/i.test(label)) return 1
-  if (/understanding|plan|thinking/i.test(label)) return 0
-  return -1
-}
-
-function activityProgress(events, running, paused, failed) {
-  const relevant = (events || []).filter((event) => stageIndexForEvent(event) >= 0)
-  const reached = new Set(relevant.map(stageIndexForEvent))
-  const current = relevant.length ? stageIndexForEvent(relevant[relevant.length - 1]) : 0
-  const furthest = reached.size ? Math.max(...reached) : 0
-  const finished = !running && !failed
-  return ACTIVITY_STAGES.map((label, index) => ({
-    label,
-    state: failed && index === current ? 'failed' : index === current ? (paused ? 'paused' : finished ? 'done' : 'active') : ((finished && index <= furthest) || index < furthest || reached.has(index)) ? 'done' : 'pending',
-  }))
-}
-
 async function copyToClipboard(text) {
   try {
     if (navigator.clipboard?.writeText) {
@@ -322,18 +298,45 @@ function MessageRow({ message, controls = null }) {
           <p className="text-[13px] text-neutral-400">Paused — the agent stops between steps until resumed.</p>
         )}
 
+        {controls?.running && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={controls.paused ? controls.onResume : controls.onPause}
+              className="rounded-lg border border-neutral-800 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-600 hover:text-white"
+            >
+              {controls.paused ? 'Resume' : 'Pause'}
+            </button>
+            <button
+              type="button"
+              onClick={controls.onStop}
+              disabled={controls.stopping}
+              className="rounded-lg border border-neutral-800 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-600 hover:text-white disabled:opacity-50"
+            >
+              {controls.stopping ? 'Stopping…' : 'Stop'}
+            </button>
+            <button
+              type="button"
+              onClick={controls.onTogglePreview}
+              className={`rounded-lg border px-3 py-1.5 text-[12px] transition ${
+                controls.previewOn
+                  ? 'border-neutral-500 bg-neutral-800 text-white'
+                  : 'border-neutral-800 text-neutral-300 hover:border-neutral-600 hover:text-white'
+              }`}
+            >
+              {controls.previewOn ? 'Hide preview' : 'Live preview'}
+            </button>
+          </div>
+        )}
+
         {controls?.previewOn && (
-          <section aria-label="Live browser preview" className="overflow-hidden rounded-xl border border-neutral-800 bg-black">
-            <div className="flex min-w-0 items-center justify-between gap-3 border-b border-neutral-800 px-3 py-2">
-              <span className="shrink-0 text-[11px] font-medium text-neutral-300">Browser preview</span>
-              {controls.previewPageUrl ? <span className="truncate text-[11px] text-neutral-500">{controls.previewPageUrl}</span> : <span className="text-[11px] text-neutral-600">Waiting for browser frame</span>}
-            </div>
+          <div className="overflow-hidden rounded-xl border border-neutral-800 bg-black">
             {controls.previewFrame || controls.previewUrl ? (
-              <div className="relative aspect-video max-h-[420px] bg-black">
+              <div className="relative">
                 <img
                   src={controls.previewFrame || controls.previewUrl}
                   alt="Live browser preview"
-                  className="h-full w-full object-contain object-top"
+                  className="max-h-[420px] w-full object-contain object-top bg-black"
                 />
                 {controls.previewLive && (
                   <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white">
@@ -347,7 +350,7 @@ function MessageRow({ message, controls = null }) {
                 {controls.previewError || 'Connecting live preview…'}
               </p>
             )}
-          </section>
+          </div>
         )}
 
         {controls?.approval && (
@@ -379,49 +382,30 @@ function MessageRow({ message, controls = null }) {
           </div>
         )}
 
-        {(message.timeline || []).length > 0 && (
-          <div className="rounded-xl border border-neutral-800 bg-neutral-950/70 px-3.5 py-3">
-            <p className="mb-3 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Run activity</p>
-            <ol aria-label="Task progress" className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {activityProgress(message.timeline, message.running, message.paused, Boolean(message.error)).map((stage, index) => (
-                <li key={stage.label} className="flex min-w-0 items-center gap-2 text-[12px]">
-                  <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] ${
-                    stage.state === 'done' ? 'border-neutral-300 bg-neutral-200 text-neutral-950' :
-                      stage.state === 'active' ? 'border-white text-white' :
-                        stage.state === 'paused' ? 'border-amber-500 text-amber-300' :
-                          stage.state === 'failed' ? 'border-red-400 text-red-300' : 'border-neutral-700 text-neutral-600'
-                  }`}>
-                    {stage.state === 'done' ? <Icon name="check" className="h-3 w-3" /> : index + 1}
-                  </span>
-                  <span className={`truncate ${stage.state === 'active' ? 'text-white' : stage.state === 'done' ? 'text-neutral-300' : stage.state === 'failed' ? 'text-red-300' : 'text-neutral-600'}`}>
-                    {stage.label}
+        {/* Activity is only shown when the assistant actually used the browser. */}
+        {(message.timeline || []).some((event) => event.type !== 'done') && (
+          <div className="rounded-xl border border-neutral-800 bg-neutral-950/70 px-3.5 py-2.5">
+            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Activity</p>
+            <ul className="max-h-56 space-y-1 overflow-y-auto">
+              {message.timeline.map((event, index) => (
+                <li key={`${event.at}-${index}`} className="flex gap-2.5 text-[12px] leading-5">
+                  <span className="shrink-0 tabular-nums text-neutral-600">{formatTime(event.at)}</span>
+                  <span
+                    className={
+                      event.type === 'error'
+                        ? 'text-neutral-400'
+                        : event.type === 'approval'
+                          ? 'text-white'
+                          : event.type === 'result'
+                            ? 'text-neutral-300'
+                            : 'text-neutral-500'
+                    }
+                  >
+                    {event.label}
                   </span>
                 </li>
               ))}
-            </ol>
-            {(() => {
-              const seen = new Set()
-              const details = (message.timeline || []).filter((event) => {
-                if (!['action', 'result', 'error', 'approval'].includes(event.type)) return false
-                const key = `${event.type}:${event.label}:${event.status || ''}`
-                if (seen.has(key)) return false
-                seen.add(key)
-                return true
-              }).slice(-8)
-              if (!details.length) return null
-              return (
-                <ul className="max-h-44 space-y-1 overflow-y-auto border-t border-neutral-900 pt-2">
-                  {details.map((event, index) => (
-                    <li key={`${event.at}-${index}`} className="flex min-w-0 gap-2.5 text-[12px] leading-5">
-                      <span className="shrink-0 tabular-nums text-neutral-600">{formatTime(event.at)}</span>
-                      <span className={`min-w-0 break-words ${event.type === 'error' ? 'text-red-300' : event.type === 'approval' ? 'text-amber-200' : 'text-neutral-400'}`}>
-                        {event.label}{event.url ? ` · ${event.url}` : ''}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )
-            })()}
+            </ul>
           </div>
         )}
 
@@ -440,7 +424,19 @@ function MessageRow({ message, controls = null }) {
           </a>
         )}
 
-        {message.content && !message.acted && (
+        {message.url && !message.error && (
+          <a
+            href={message.url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex max-w-full items-center gap-2 rounded-full border border-neutral-800 px-3 py-1.5 text-xs text-neutral-400 transition hover:border-neutral-600 hover:text-neutral-200"
+          >
+            <Icon name="globe" className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{message.title || message.url}</span>
+          </a>
+        )}
+
+        {message.content && (
           <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 px-3.5 py-2.5">
             <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Page content</p>
             <p className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-neutral-300">
@@ -449,31 +445,32 @@ function MessageRow({ message, controls = null }) {
           </div>
         )}
 
-        {(message.acted || message.url) ? (
-          <section aria-label="Execution result" className="rounded-xl border border-neutral-800 bg-neutral-900/60 px-4 py-3.5">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-[12px] font-medium text-neutral-300">Execution result</h3>
-              <span className={`text-[11px] ${message.running ? 'text-amber-200' : message.error ? 'text-red-300' : message.executionCompleted === false ? 'text-amber-200' : 'text-emerald-300'}`}>
-                {message.running ? (message.paused ? 'Paused' : 'In progress') : message.error ? (message.stopped ? 'Stopped' : 'Failed') : message.executionCompleted === false ? 'Partial' : 'Completed'}
-              </span>
-            </div>
-            {message.title && <p className="mb-1 text-[15px] font-medium text-white">{message.title}</p>}
-            {message.url && (
-              <a href={message.url} target="_blank" rel="noreferrer" className="block break-all text-[12px] text-neutral-400 underline decoration-neutral-700 underline-offset-2 hover:text-neutral-200">
-                {message.url}
-              </a>
+        {message.answer && (
+          <div className="rounded-2xl border border-neutral-800 bg-neutral-900/40 px-4 py-3">
+            {message.acted && (
+              <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Result</p>
             )}
-            {(message.answer || message.content || message.error) && (
-              <p className="mt-2 whitespace-pre-wrap break-words text-[13px] leading-5 text-neutral-300">{message.answer || message.content || message.error}</p>
-            )}
-          </section>
-        ) : message.answer ? (
-          <div className="rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-3">
             <p className="whitespace-pre-wrap break-words text-[14px] leading-6 text-neutral-200">{message.answer}</p>
+            {message.links?.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {message.links.map((link, index) => (
+                  <a
+                    key={`${link.href}-${index}`}
+                    href={link.href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-neutral-800 px-3 py-1.5 text-xs text-neutral-400 transition hover:border-neutral-600 hover:text-neutral-200"
+                  >
+                    <Icon name="globe" className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{link.text || link.href}</span>
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
-        ) : null}
+        )}
 
-        {message.error && !message.acted && !message.url && (
+        {message.error && (
           <p className="rounded-xl border border-neutral-800 bg-neutral-900/60 px-3.5 py-2.5 text-[13px] text-neutral-300">
             {message.error}
           </p>
@@ -515,14 +512,12 @@ export default function App() {
   const [aiDraft, setAiDraft] = useState({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b', apiKey: '' })
   const [aiModels, setAiModels] = useState([])
   const [aiTest, setAiTest] = useState('')
-  const [connectionState, setConnectionState] = useState('untested')
   const [testing, setTesting] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [serverState, setServerState] = useState(null)
   const [previewOn, setPreviewOn] = useState(false)
   const [previewUrl, setPreviewUrl] = useState('')
   const [previewFrame, setPreviewFrame] = useState('')
-  const [previewPageUrl, setPreviewPageUrl] = useState('')
   const [previewLive, setPreviewLive] = useState(false)
   const [previewError, setPreviewError] = useState('')
   const inputRef = useRef(null)
@@ -576,6 +571,10 @@ export default function App() {
     })()
   }, [])
 
+  useEffect(() => {
+    if (!activeRun) setStopping(false)
+  }, [activeRun])
+
   useEffect(() => () => recognitionRef.current?.abort(), [])
 
   // Live updates over Socket.IO: steps, activity events, approval requests
@@ -627,7 +626,6 @@ export default function App() {
     socket.on('neo:frame', (frame) => {
       if (!frame?.data) return
       setPreviewFrame(`data:image/jpeg;base64,${frame.data}`)
-      setPreviewPageUrl(frame.url || '')
       setPreviewLive(true)
       setPreviewError('')
     })
@@ -651,6 +649,7 @@ export default function App() {
     previewIntentRef.current = previewOn
     if (!previewOn) {
       socket?.emit('neo:preview:stop')
+      setPreviewLive(false)
       return undefined
     }
     if (!socket) return undefined
@@ -751,8 +750,6 @@ export default function App() {
       links: [],
       mode: 'chat',
       acted: false,
-      executionCompleted: null,
-      stopped: false,
       timeline: [],
       paused: false,
       approval: null,
@@ -777,7 +774,6 @@ export default function App() {
     setPreviewOn(false)
     setPreviewUrl('')
     setPreviewFrame('')
-    setPreviewPageUrl('')
     setPreviewLive(false)
     setPreviewError('')
     progressSigRef.current = ''
@@ -834,8 +830,6 @@ export default function App() {
           links: data.links || [],
           mode: data.mode || 'chat',
           acted: Boolean(data.acted),
-          executionCompleted: data.completed !== false,
-          stopped: false,
         }))
       )
     } catch (error) {
@@ -850,14 +844,11 @@ export default function App() {
           timeline: data?.timeline?.length ? data.timeline : message.timeline,
           currentIndex: -1,
           completed: Math.max(message.currentIndex, 0),
-          executionCompleted: false,
-          stopped: Boolean(data?.stopped),
           error: error.message || 'The command failed.',
         }))
       )
     } finally {
       setActiveRun(null)
-      setStopping(false)
     }
   }
 
@@ -934,7 +925,6 @@ export default function App() {
     })
     setAiModels([])
     setAiTest('')
-    setConnectionState('untested')
   }
 
   async function saveAiSettings(extra = {}) {
@@ -954,7 +944,6 @@ export default function App() {
       if (config.baseUrl) {
         applyAiConfig(config)
         setAiTest('Saved.')
-        setConnectionState('untested')
         return true
       }
       setAiTest(config.error || 'Could not save settings.')
@@ -967,7 +956,6 @@ export default function App() {
 
   async function testAi() {
     setTesting(true)
-    setConnectionState('testing')
     setAiTest('Connecting…')
     try {
       const payload = {
@@ -983,15 +971,12 @@ export default function App() {
       })).json()
       if (result.ok) {
         setAiModels(result.models || [])
-        setConnectionState('connected')
         setAiTest(`Connected. Models: ${(result.models || []).slice(0, 6).join(', ') || 'none found'}`)
       } else {
         setAiModels([])
-        setConnectionState('error')
         setAiTest(`Error: ${result.error || 'Could not connect.'}`)
       }
     } catch {
-      setConnectionState('error')
       setAiTest('Could not reach the Neo server.')
     } finally {
       setTesting(false)
@@ -1022,12 +1007,10 @@ export default function App() {
   async function togglePreview() {
     if (previewOn) {
       setPreviewOn(false)
-      setPreviewLive(false)
       return
     }
     setPreviewUrl('')
     setPreviewFrame('')
-    setPreviewPageUrl('')
     setPreviewLive(false)
     setPreviewError('')
     setPreviewOn(true)
@@ -1042,7 +1025,6 @@ export default function App() {
         previewOn,
         previewUrl,
         previewFrame,
-        previewPageUrl,
         previewLive,
         previewError,
         onPause: () => postJson('/api/pause'),
@@ -1106,48 +1088,11 @@ export default function App() {
     }
   }
 
-  const activeMessage = activeRun
-    ? chats.find((chat) => chat.id === activeRun.chatId)?.messages.find((message) => message.id === activeRun.messageId)
-    : null
-  const liveStages = activityProgress(activeMessage?.timeline || [], true, Boolean(serverState?.paused), false)
-  const currentStage = liveStages.find((stage) => stage.state === 'active' || stage.state === 'paused')?.label || 'Planning'
-
   const composer = (
     // One surface: input on top, controls in a footer row. Height comes from the
     // textarea alone (see the auto-grow effect), so there is no dead space and
     // the bar does not jump on the first keystroke.
     <div className="group relative rounded-2xl border border-white/10 bg-[#161616] transition-colors duration-150 focus-within:border-white/25 focus-within:bg-[#1a1a1a]">
-      {activeRun && (
-        <div aria-live="polite" className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-3 py-2.5 sm:px-4">
-          <div className="min-w-0 flex-1">
-            <div className="mb-2 flex items-center gap-2 text-[12px]">
-              <span className={`h-2 w-2 shrink-0 rounded-full ${serverState?.paused ? 'bg-amber-300' : 'animate-pulse bg-emerald-300'}`} />
-              <span className="font-medium text-neutral-200">{serverState?.paused ? 'Paused' : currentStage}</span>
-              {activeMessage?.steps?.[serverState?.currentIndex] && (
-                <span className="truncate text-neutral-500">{activeMessage.steps[serverState.currentIndex]}</span>
-              )}
-            </div>
-            <ol aria-label="Current task phase" className="flex flex-wrap gap-x-3 gap-y-1">
-              {liveStages.map((stage) => (
-                <li key={stage.label} className={`text-[10px] ${stage.state === 'active' ? 'text-white' : stage.state === 'done' ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                  {stage.label}
-                </li>
-              ))}
-            </ol>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button type="button" onClick={serverState?.paused ? runControls.onResume : runControls.onPause} className="min-h-11 rounded-lg border border-neutral-700 px-3 text-[12px] font-medium text-neutral-200 transition hover:border-neutral-500 hover:bg-white/[0.04]">
-              {serverState?.paused ? 'Resume' : 'Pause'}
-            </button>
-            <button type="button" onClick={stopRun} disabled={stopping} className="min-h-11 rounded-lg bg-neutral-200 px-3 text-[12px] font-semibold text-neutral-950 transition hover:bg-white disabled:opacity-50">
-              {stopping ? 'Stopping…' : 'Stop'}
-            </button>
-            <button type="button" onClick={togglePreview} aria-pressed={previewOn} className={`min-h-11 rounded-lg border px-3 text-[12px] transition ${previewOn ? 'border-neutral-500 bg-neutral-800 text-white' : 'border-neutral-700 text-neutral-300 hover:border-neutral-500'}`}>
-              {previewOn ? 'Hide browser' : 'Browser view'}
-            </button>
-          </div>
-        </div>
-      )}
       <label htmlFor="neo-command" className="sr-only">
         Command
       </label>
@@ -1234,7 +1179,7 @@ export default function App() {
                     Base URL
                     <input
                       value={aiDraft.baseUrl}
-                      onChange={(event) => { setAiDraft((draft) => ({ ...draft, baseUrl: event.target.value })); setConnectionState('untested'); setAiTest('') }}
+                      onChange={(event) => setAiDraft((draft) => ({ ...draft, baseUrl: event.target.value }))}
                       spellCheck={false}
                       className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none focus:border-neutral-600"
                     />
@@ -1244,7 +1189,7 @@ export default function App() {
                     <input
                       list="neo-ai-models"
                       value={aiDraft.model}
-                      onChange={(event) => { setAiDraft((draft) => ({ ...draft, model: event.target.value })); setConnectionState('untested'); setAiTest('') }}
+                      onChange={(event) => setAiDraft((draft) => ({ ...draft, model: event.target.value }))}
                       spellCheck={false}
                       className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none focus:border-neutral-600"
                     />
@@ -1254,13 +1199,6 @@ export default function App() {
                       </datalist>
                     )}
                   </label>
-                  <div className="mb-3 rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2.5 text-[11px] leading-5">
-                    <div className="flex justify-between gap-3"><span className="text-neutral-500">Provider</span><span className="truncate text-neutral-300">{selectedMeta?.label || aiDraft.provider}</span></div>
-                    <div className="flex justify-between gap-3"><span className="text-neutral-500">Model</span><span className="truncate text-neutral-300">{aiDraft.model || 'Not selected'}</span></div>
-                    <div className="flex justify-between gap-3"><span className="text-neutral-500">Connection</span><span className={connectionState === 'connected' ? 'text-emerald-300' : connectionState === 'error' ? 'text-red-300' : connectionState === 'testing' ? 'text-amber-200' : 'text-neutral-400'}>{connectionState === 'connected' ? 'Connected · tested' : connectionState === 'error' ? 'Unavailable' : connectionState === 'testing' ? 'Testing…' : 'Not tested'}</span></div>
-                    <div className="flex justify-between gap-3"><span className="text-neutral-500">Tool calling</span><span className="text-neutral-300">Provider adapter enabled</span></div>
-                    <div className="flex justify-between gap-3"><span className="text-neutral-500">Vision</span><span className="text-neutral-300">Model-specific · unverified</span></div>
-                  </div>
                   {aiDraft.provider !== 'ollama' && (
                     <label className="block text-[12px] text-neutral-400">
                       <span className="flex items-center justify-between">
@@ -1278,7 +1216,7 @@ export default function App() {
                       <input
                         type="password"
                         value={aiDraft.apiKey}
-                        onChange={(event) => { setAiDraft((draft) => ({ ...draft, apiKey: event.target.value })); setConnectionState('untested'); setAiTest('') }}
+                        onChange={(event) => setAiDraft((draft) => ({ ...draft, apiKey: event.target.value }))}
                         placeholder={keyPlaceholder}
                         autoComplete="off"
                         spellCheck={false}
@@ -1311,15 +1249,29 @@ export default function App() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={send}
-          disabled={!input.trim() || Boolean(activeRun)}
-          aria-label={activeRun ? 'Command running' : 'Send command'}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-black sm:h-8 sm:w-8 transition-all duration-150 hover:bg-neutral-200 disabled:scale-95 disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500"
-        >
-          <Icon name="arrowUp" className="h-4 w-4" />
-        </button>
+        {/* One control that changes meaning, rather than two that swap places. */}
+        {activeRun ? (
+          <button
+            type="button"
+            onClick={stopRun}
+            disabled={stopping}
+            aria-label="Stop command"
+            title="Stop command"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-600 text-white sm:h-8 sm:w-8 transition-colors duration-150 hover:bg-neutral-500 disabled:opacity-50"
+          >
+            <Icon name="stop" className="h-3 w-3" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={send}
+            disabled={!input.trim()}
+            aria-label="Send command"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-black sm:h-8 sm:w-8 transition-all duration-150 hover:bg-neutral-200 disabled:scale-95 disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500"
+          >
+            <Icon name="arrowUp" className="h-4 w-4" />
+          </button>
+        )}
       </div>
       {voiceNotice && <p className="px-3.5 pb-2.5 text-[12px] text-neutral-400">{voiceNotice}</p>}
     </div>

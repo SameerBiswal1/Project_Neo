@@ -121,7 +121,7 @@ async function runAgentCommand(command, {
   const maxIterations = Math.max(1, Number(config.maxActions) || 15);
   const deadline = Date.now() + (Number(config.taskTimeoutMs) || 480000);
 
-  emit({ type: 'status', stageIndex: 0, label: 'Planning your request…' });
+  emit({ type: 'status', label: 'Understanding your request…' });
 
   try {
     await getBrowser(appUrl);
@@ -138,7 +138,6 @@ async function runAgentCommand(command, {
   const log = [];          // execution facts for the final report
   const executed = [];     // validated actions that actually ran
   const turns = [{ page: await takeObservation() }];
-  emit({ type: 'status', stageIndex: 1, label: 'Browser state observed.' });
   let failures = 0;
   const failureCounts = new Map();
   let done = false;
@@ -148,7 +147,7 @@ async function runAgentCommand(command, {
   let readResult = null;
   let lastInfo = { title: '', url: '' };
 
-  emit({ type: 'status', stageIndex: 0, label: 'Creating an execution plan…' });
+  emit({ type: 'status', label: 'Creating an execution plan…' });
 
   for (let i = 0; i < maxIterations; i++) {
     if (stopNow()) throw new StopError();
@@ -200,7 +199,7 @@ async function runAgentCommand(command, {
       }
       done = true;
       finalMessage = decision.message || '';
-      emit({ type: 'status', stageIndex: 3, label: 'Verifying the result…' });
+      emit({ type: 'status', label: 'Verifying the result…' });
       break;
     }
 
@@ -248,7 +247,7 @@ async function runAgentCommand(command, {
     steps.push(label);
     onStep(label, index, index + 1);
     onPlan([...steps]);
-    emit({ type: 'action', stageIndex: 2, label, detail: actionSignature(action), index });
+    emit({ type: 'action', label, detail: actionSignature(action), index });
 
     try {
       const part = await runActions([action], {
@@ -269,7 +268,7 @@ async function runAgentCommand(command, {
       lastInfo = { title: page.title, url: page.url };
       turns.push({ decision, step: label, status: 'ok', page, result: summarizeResult(part, action) });
       log.push({ step: label, status: 'ok', url: page.url });
-      emit({ type: 'result', stageIndex: 3, label, status: 'ok', url: page.url });
+      emit({ type: 'result', label, status: 'ok', url: page.url });
       // Focus stays on the task tab (never switched back to Neo).
     } catch (error) {
       if (error instanceof StopError || stopNow()) throw new StopError();
