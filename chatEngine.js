@@ -251,6 +251,11 @@ async function runChatMessage(message, {
     // startNew:true clears a stale taskTabClosedByUser flag for this new run.
     await startTaskTab();
     browserStarted = true;
+    const observation = await observe().catch(() => null);
+    if (observation) {
+      lastInfo = { title: observation.title || '', url: observation.url || '' };
+      emit({ type: 'status', stageIndex: 1, label: 'Browser state observed.' });
+    }
   };
 
   async function ask(extra) {
