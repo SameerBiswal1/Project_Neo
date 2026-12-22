@@ -5,6 +5,10 @@ async function fetchJson(url, options, label) {
     const detail = (await response.text()).slice(0, 300);
     const error = new Error(`${label} returned ${response.status}${detail ? `: ${detail}` : '.'}`);
     error.status = response.status;
+    const retryAfter = Number(response.headers.get('retry-after'));
+    if (response.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0) {
+      error.retryAfterMs = Math.min(15000, retryAfter * 1000);
+    }
     throw error;
   }
   return response.json();

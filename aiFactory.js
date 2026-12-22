@@ -10,6 +10,7 @@ const ADAPTERS = {
   openaicompatible: require('./providers/openaiCompatible'),
   anthropic: require('./providers/anthropic'),
   gemini: require('./providers/gemini'),
+  crowllm: require('./providers/crowllm'),
 };
 
 const PROVIDERS = Object.fromEntries(

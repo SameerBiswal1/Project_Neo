@@ -64,6 +64,13 @@ function sanitizePatch(patch) {
     if (model && model.length <= 120) out.model = model;
   }
 
+  if (Array.isArray(patch.fallbackModels)) {
+    out.fallbackModels = patch.fallbackModels
+      .filter((m) => typeof m === 'string' && m.trim().length > 0 && m.trim().length <= 120)
+      .map((m) => m.trim())
+      .slice(0, 4);
+  }
+
   if (patch.apiKeys && typeof patch.apiKeys === 'object' && !Array.isArray(patch.apiKeys)) {
     out.apiKeys = {};
     for (const k of PROVIDER_IDS) {

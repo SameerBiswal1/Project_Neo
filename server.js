@@ -153,10 +153,18 @@ app.post('/api/run', async (req, res) => {
 
     const approveAction = async (action, sensitive) => {
       const label = describeAIAction(action);
+
+      const pendingApproval = taskManager.requestApproval(action, sensitive, label);
+
+      // Broadcast only once pendingApproval is registered, so the UI receives
+      // the prompt while the run is actually waiting on it.
       broadcastState();
-      const verdict = await taskManager.requestApproval(action, sensitive, label);
-      broadcastState();
-      return verdict;
+
+      try {
+        return await pendingApproval;
+      } finally {
+        broadcastState();
+      }
     };
     const hooks = { appUrl: APP_URL, onStep, onPlan, onEvent: pushEvent, shouldStop, isPaused: taskManager.waitWhilePaused, approveAction };
 
