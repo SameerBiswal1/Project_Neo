@@ -348,10 +348,18 @@ function MessageRow({ message, controls = null }) {
               <div className="flex items-center gap-2.5 border-b border-neutral-200 px-5 py-3">
                 <span
                   className={`flex h-5 w-5 items-center justify-center rounded-full ${
-                    allDone ? 'bg-emerald-100 text-emerald-700' : 'bg-indigo-100 text-indigo-600'
+                    allDone
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : message.running
+                        ? 'bg-indigo-100 text-indigo-600'
+                        : 'bg-amber-100 text-amber-700'
                   }`}
                 >
-                  <Icon name={allDone ? 'check' : 'play'} className="h-3 w-3" />
+                  {allDone || message.running ? (
+                    <Icon name={allDone ? 'check' : 'play'} className="h-3 w-3" />
+                  ) : (
+                    <span className="text-[12px] font-bold">!</span>
+                  )}
                 </span>
                 <h2 className="text-[15px] font-semibold text-neutral-900">
                   Execution plan ({steps.length} {steps.length === 1 ? 'step' : 'steps'})
@@ -426,7 +434,7 @@ function MessageRow({ message, controls = null }) {
         </section>
       )}
 
-      {message.running && steps.length === 0 && (
+      {message.running && steps.length === 0 && !controls?.approval && (
         <p className="flex items-center gap-2.5 text-[14px] text-neutral-600">
           <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
           Running command…
@@ -523,7 +531,7 @@ function MessageRow({ message, controls = null }) {
               </a>
             )}
 
-            {message.content && (
+            {message.content && (!message.acted || !message.answer) && (
               <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3">
                 <p className="mb-1 text-[13px] font-semibold text-neutral-700">Page content</p>
                 <p className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-neutral-700">
@@ -697,14 +705,14 @@ export default function App() {
 
     // Live browser preview frames (CDP screencast of the task tab).
     socket.on('neo:frame', (frame) => {
-      if (!frame?.data) return
+      if (!frame?.data || !previewIntentRef.current) return
       setPreviewFrame(`data:image/jpeg;base64,${frame.data}`)
       setPreviewPageUrl(frame.url || '')
       setPreviewLive(true)
       setPreviewError('')
     })
     socket.on('neo:preview:status', (s) => {
-      setPreviewLive(Boolean(s?.active))
+      setPreviewLive(previewIntentRef.current && Boolean(s?.active))
     })
 
     return () => {
@@ -742,6 +750,7 @@ export default function App() {
     return () => {
       clearTimeout(fallback)
       socket.emit('neo:preview:stop')
+      setPreviewLive(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewOn])
@@ -1234,6 +1243,9 @@ export default function App() {
   const currentUrl = urls[urls.length - 1] || ''
   const visitedUrls = [...new Set([...urls].reverse())].slice(0, 6)
   const previewSrc = previewChatId === activeChatId ? previewFrame || previewUrl : ''
+  // The frame knows which page it shows; timeline URLs only arrive after a step ends.
+  const liveUrl = previewSrc && previewPageUrl !== 'about:blank' ? previewPageUrl : ''
+  const pageUrl = liveUrl || currentUrl
 
   const query = chatQuery.trim().toLowerCase()
   const visibleChats = orderedChats.filter((chat) =>
@@ -1341,9 +1353,10 @@ export default function App() {
                       Base URL
                       <input
                         value={aiDraft.baseUrl}
-                        onChange={(event) =>
+                        onChange={(event) => {
                           setAiDraft((draft) => ({ ...draft, baseUrl: event.target.value }))
-                        }
+                          setAiTest('')
+                        }}
                         spellCheck={false}
                         className={fieldClass}
                       />
@@ -1353,9 +1366,10 @@ export default function App() {
                       <input
                         list="neo-ai-models"
                         value={aiDraft.model}
-                        onChange={(event) =>
+                        onChange={(event) => {
                           setAiDraft((draft) => ({ ...draft, model: event.target.value }))
-                        }
+                          setAiTest('')
+                        }}
                         spellCheck={false}
                         className={fieldClass}
                       />
@@ -1382,9 +1396,10 @@ export default function App() {
                         <input
                           type="password"
                           value={aiDraft.apiKey}
-                          onChange={(event) =>
+                          onChange={(event) => {
                             setAiDraft((draft) => ({ ...draft, apiKey: event.target.value }))
-                          }
+                            setAiTest('')
+                          }}
                           placeholder={keyPlaceholder}
                           autoComplete="off"
                           spellCheck={false}
@@ -1763,7 +1778,7 @@ export default function App() {
             <div className="flex h-[70px] shrink-0 items-center gap-2.5 border-b border-neutral-200 px-5">
               <span
                 className={`h-2.5 w-2.5 rounded-full ${
-                  previewLive ? 'bg-emerald-500' : 'bg-neutral-300'
+                  previewSrc && previewLive ? 'bg-emerald-500' : 'bg-neutral-300'
                 }`}
               />
               <h2 className="text-[14px] font-semibold">Live browser</h2>
@@ -1781,7 +1796,7 @@ export default function App() {
               <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white">
                 <div className="border-b border-neutral-200 bg-neutral-100 p-2">
                   <p className="truncate rounded-md border border-neutral-200 bg-white px-3 py-1.5 font-mono text-[12px] text-neutral-600">
-                    {currentUrl ? currentUrl.replace(/^https?:\/\/(www\.)?/, '') : 'No page open'}
+                    {pageUrl ? pageUrl.replace(/^https?:\/\/(www\.)?/, '') : 'No page open'}
                   </p>
                 </div>
                 {previewSrc ? (
@@ -1808,7 +1823,7 @@ export default function App() {
                 )}
               </div>
 
-              {(runControls || currentUrl) && (
+              {(runControls || pageUrl) && (
                 <section>
                   <h3 className="mb-2.5 text-[13px] font-semibold text-neutral-600">
                     Quick controls
@@ -1824,9 +1839,9 @@ export default function App() {
                         {runControls.paused ? 'Resume' : 'Pause'}
                       </button>
                     )}
-                    {currentUrl && (
+                    {pageUrl && (
                       <a
-                        href={currentUrl}
+                        href={pageUrl}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white text-[14px] font-medium hover:border-neutral-400"
