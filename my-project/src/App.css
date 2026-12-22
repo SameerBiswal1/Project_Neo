@@ -1,0 +1,1101 @@
+/* ========================================
+   NEO — WORKSPACE DESIGN SYSTEM
+======================================== */
+
+:root {
+  color-scheme: dark;
+
+  --neo-bg: #141414;
+  --neo-sidebar: #0a0a0a;
+  --neo-surface: #171717;
+  --neo-elevated: #262626;
+
+  --neo-border: #262626;
+  --neo-border-hover: #404040;
+
+  --neo-text: #f5f5f5;
+  --neo-secondary: #a3a3a3;
+  --neo-muted: #8f8f8f;
+
+  --neo-primary: #d4d4d4;
+  --neo-primary-light: #f5f5f5;
+  --neo-blue: #a3a3a3;
+  --neo-green: #47d7a1;
+  --neo-orange: #ffb66e;
+  --neo-red: #fb7185;
+
+  --neo-radius: 16px;
+  --neo-transition: 180ms ease;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  min-height: 100%;
+  background: var(--neo-bg);
+}
+
+body {
+  color: var(--neo-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  color: white;
+  background: #404040;
+}
+
+button,
+input,
+textarea,
+select {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--neo-primary-light);
+  outline-offset: 3px;
+}
+
+button {
+  transition:
+    background-color var(--neo-transition),
+    border-color var(--neo-transition),
+    color var(--neo-transition),
+    transform var(--neo-transition);
+}
+
+button:active:not(:disabled) {
+  scale: 0.98;
+}
+
+/* ========================================
+   APPLICATION SHELL
+======================================== */
+
+.neo-app {
+  height: 100dvh;
+  background: var(--neo-bg);
+  color: var(--neo-text);
+}
+
+.neo-main {
+  position: relative;
+  isolation: isolate;
+  background: var(--neo-bg);
+  min-height: 0;
+}
+
+.neo-main::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+
+  background:
+    radial-gradient(
+      ellipse 75% 60% at 50% 22%,
+      rgba(255, 255, 255, 0.04),
+      transparent 80%
+    ),
+    radial-gradient(
+      ellipse 45% 40% at 88% 80%,
+      rgba(255, 255, 255, 0.02),
+      transparent 90%
+    );
+
+  background-repeat: no-repeat;
+}
+
+.neo-main::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+
+  background-image:
+    linear-gradient(
+      rgba(255, 255, 255, 0.018) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.018) 1px,
+      transparent 1px
+    );
+
+  background-size: 44px 44px;
+
+  mask-image: radial-gradient(
+    ellipse at 50% 30%,
+    black,
+    transparent 75%
+  );
+}
+
+/* ========================================
+   HEADER
+======================================== */
+
+.neo-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  gap: 16px;
+  min-height: 66px;
+  padding: 0 28px;
+
+  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
+  background: rgba(20, 20, 20, 0.72);
+  backdrop-filter: blur(18px);
+}
+
+.neo-header.sidebar-closed {
+  padding-left: 64px;
+}
+
+.neo-header-left {
+  min-width: 0;
+}
+
+.neo-header-left h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--neo-text);
+}
+
+.neo-header-right {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-shrink: 0;
+}
+
+.neo-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--neo-secondary);
+}
+
+.neo-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: block;
+}
+
+.neo-status.online .neo-status-dot {
+  background: var(--neo-green);
+  box-shadow: 0 0 10px #47d7a14d;
+}
+
+.neo-status.running .neo-status-dot {
+  background: var(--neo-primary);
+  animation: neo-pulse 1.5s infinite;
+}
+
+.neo-status.waiting .neo-status-dot {
+  background: var(--neo-orange);
+}
+
+.neo-status.offline .neo-status-dot {
+  background: var(--neo-red);
+}
+
+.neo-header-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+
+  padding: 8px 12px;
+  border: 1px solid var(--neo-border);
+  border-radius: 10px;
+
+  background: var(--neo-surface);
+  color: var(--neo-secondary);
+  font-size: 12px;
+}
+
+.neo-header-button:hover {
+  background: var(--neo-elevated);
+  color: white;
+  border-color: var(--neo-border-hover);
+}
+
+/* ========================================
+   SIDEBAR
+======================================== */
+
+.neo-sidebar {
+  background: var(--neo-sidebar);
+  border-right: 1px solid var(--neo-border);
+  padding: 16px 12px;
+}
+
+.neo-sidebar img {
+  height: 30px;
+  object-fit: contain;
+}
+
+.neo-sidebar > div:first-child {
+  border-color: var(--neo-border);
+}
+
+.neo-sidebar > div:first-child > button {
+  min-height: 44px;
+  margin-top: 22px;
+  background: #1a1a1a;
+  border: 1px solid #333333;
+  color: #e5e5e5;
+  font-weight: 500;
+}
+
+.neo-sidebar > div:first-child > button:hover {
+  background: #242424;
+  border-color: #555555;
+}
+
+.neo-sidebar > div:nth-child(2) {
+  color: var(--neo-muted);
+  margin-top: 8px;
+}
+
+.neo-sidebar li {
+  min-height: 40px;
+  margin-bottom: 3px;
+  border: 1px solid transparent;
+}
+
+.neo-sidebar li:hover {
+  background: #1c1c1c;
+}
+
+.neo-sidebar li[aria-current="true"] {
+  background: #262626;
+  border-color: #404040;
+  color: #ffffff;
+}
+
+.neo-sidebar li > button:first-child {
+  min-height: 40px;
+}
+
+.neo-sidebar li button[aria-label="Delete chat"]:hover {
+  color: var(--neo-red);
+}
+
+.neo-sidebar > p {
+  border-color: var(--neo-border);
+  color: var(--neo-muted);
+  font-size: 11px;
+}
+
+.neo-sidebar .text-neutral-600 {
+  color: var(--neo-muted);
+}
+
+.neo-sidebar-toggle {
+  background: #171717;
+  border-color: var(--neo-border);
+  color: var(--neo-secondary);
+}
+
+.neo-sidebar-toggle:hover {
+  background: var(--neo-elevated);
+  color: white;
+}
+
+/* ========================================
+   WELCOME SCREEN
+======================================== */
+
+.neo-welcome {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 36px 24px;
+}
+
+.neo-welcome-inner {
+  margin-block: auto;
+  width: 100%;
+  max-width: 720px;
+}
+
+.neo-welcome-copy {
+  text-align: center;
+  margin-bottom: 34px;
+}
+
+.neo-welcome-copy h1 {
+  font-size: clamp(30px, 4vw, 44px);
+  line-height: 1.18;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  color: var(--neo-text);
+}
+
+.neo-welcome-copy h1 span {
+  color: var(--neo-secondary);
+}
+
+.neo-welcome-copy p {
+  font-size: 16px;
+  color: var(--neo-secondary);
+  margin-top: 12px;
+  line-height: 1.6;
+}
+
+/* ========================================
+   ANIMATED NEO CORE
+======================================== */
+
+.neo-orb {
+  width: 148px;
+  height: 148px;
+  display: grid;
+  place-items: center;
+  position: relative;
+  margin: 0 auto 24px;
+}
+
+.neo-orb-glow {
+  position: absolute;
+  inset: -40px;
+  border-radius: 50%;
+
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.12),
+    rgba(255, 255, 255, 0.04) 40%,
+    transparent 70%
+  );
+
+  animation: neo-breathe 5s ease-in-out infinite;
+}
+
+.neo-orb-core {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  position: relative;
+
+  color: #fafafa;
+
+  background:
+    radial-gradient(
+      circle at 30% 20%,
+      #4a4a4a,
+      #262626 50%,
+      #0a0a0a 90%
+    );
+
+  border: 1px solid rgba(255, 255, 255, 0.3);
+
+  box-shadow:
+    inset 0 1px 8px rgba(255, 255, 255, 0.16),
+    inset 0 -8px 18px rgba(0, 0, 0, 0.45),
+    0 0 35px rgba(255, 255, 255, 0.12);
+
+  animation: neo-float 5s ease-in-out infinite;
+}
+
+.neo-orbit {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.neo-orbit-one {
+  inset: 10px;
+  animation: neo-rotate 14s linear infinite;
+}
+
+.neo-orbit-two {
+  inset: 0;
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.1);
+  animation: neo-rotate 25s linear infinite reverse;
+}
+
+.neo-orbit-three {
+  width: 140px;
+  height: 67px;
+  border-color: rgba(255, 255, 255, 0.14);
+  transform: rotate(-30deg);
+}
+
+.neo-orbit span {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  top: 50%;
+  left: -3px;
+  background: #e5e5e5;
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.55);
+}
+
+.neo-orbit-two span {
+  width: 5px;
+  height: 5px;
+  left: auto;
+  right: -2px;
+  background: #a3a3a3;
+}
+
+.neo-orb.is-listening .neo-orb-core {
+  background: radial-gradient(
+    circle at 30% 20%,
+    #ffffff,
+    #a3a3a3 60%,
+    #404040
+  );
+
+  box-shadow: 0 0 40px rgba(255, 255, 255, 0.25);
+}
+
+.neo-orb.is-running .neo-orbit-one {
+  animation-duration: 3s;
+}
+
+/* ========================================
+   COMMAND COMPOSER
+======================================== */
+
+.neo-composer {
+  position: relative;
+  border-radius: 20px;
+  background: #171717;
+  border: 1px solid #2e2e2e;
+
+  box-shadow:
+    0 10px 40px #00000024,
+    inset 0 1px 0 #ffffff05;
+
+  transition:
+    border-color 200ms ease,
+    box-shadow 200ms ease,
+    background 200ms ease;
+}
+
+.neo-composer:focus-within {
+  background: #1c1c1c;
+  border-color: #737373;
+
+  box-shadow:
+    0 0 0 3px rgba(255, 255, 255, 0.08),
+    0 12px 40px #00000030;
+}
+
+.neo-composer #neo-command {
+  font-size: 15px;
+  line-height: 25px;
+  color: #f5f5f5;
+  caret-color: var(--neo-primary-light);
+}
+
+.neo-composer #neo-command::placeholder {
+  color: #8f8f8f;
+}
+
+.neo-composer > div:first-of-type {
+  padding: 19px 19px 10px;
+}
+
+.neo-composer > div:nth-of-type(2) {
+  padding: 8px 12px 12px;
+}
+
+.neo-composer button[aria-label="Send command"] {
+  background: #e5e5e5;
+  color: #0a0a0a;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+}
+
+.neo-composer button[aria-label="Send command"]:hover:not(:disabled) {
+  background: #ffffff;
+  box-shadow: 0 0 18px rgba(255, 255, 255, 0.18);
+}
+
+.neo-composer button[aria-label="Send command"]:disabled {
+  background: #2a2a2a;
+  color: #737373;
+}
+
+.neo-composer button[aria-label="Stop command"] {
+  background: #492334;
+  color: #ffa4b5;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+}
+
+.neo-composer button[aria-label="Selected AI model"] {
+  color: var(--neo-secondary);
+  font-size: 12px;
+  max-width: 190px;
+}
+
+.neo-composer button[aria-label="Selected AI model"]:hover {
+  background: #ffffff08;
+  color: white;
+}
+
+.neo-mode-selector {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid #3a3a3a;
+  background: #1f1f1f;
+  color: #d4d4d4;
+  font-size: 12px;
+  appearance: auto;
+}
+
+.neo-mode-selector:disabled {
+  opacity: 0.55;
+}
+
+/* ========================================
+   PROVIDER SETTINGS
+======================================== */
+
+.neo-provider-menu {
+  background: #1a1a1a;
+  border: 1px solid #2e2e2e;
+  border-radius: 16px;
+  padding: 18px;
+  max-height: min(520px, 75dvh);
+  overflow-y: auto;
+  box-shadow: 0 20px 70px #00000080;
+}
+
+.neo-provider-menu label {
+  color: var(--neo-secondary);
+}
+
+.neo-provider-menu input,
+.neo-provider-menu select {
+  min-height: 38px;
+  background: #111111;
+  border-color: #2e2e2e;
+  color: var(--neo-text);
+}
+
+.neo-provider-menu input:focus,
+.neo-provider-menu select:focus {
+  border-color: var(--neo-primary);
+}
+
+.neo-provider-menu button.bg-white {
+  background: var(--neo-primary);
+  color: #0a0a0a;
+}
+
+/* ========================================
+   CHAT MESSAGES
+======================================== */
+
+.neo-transcript {
+  min-height: 0;
+  scroll-behavior: smooth;
+}
+
+.neo-transcript .text-neutral-600,
+.neo-transcript .text-neutral-500 {
+  color: var(--neo-muted);
+}
+
+.neo-transcript .border-neutral-800 {
+  border-color: var(--neo-border);
+}
+
+.neo-user-message {
+  max-width: 85%;
+  border-radius: 18px 18px 5px 18px;
+  border: 1px solid #3a3a3a;
+  background: #262626;
+  color: #f5f5f5;
+  padding: 12px 17px;
+  font-size: 15px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.neo-assistant-avatar {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 10px;
+  border: 1px solid #525252;
+  background: linear-gradient(145deg, #404040, #171717);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+.neo-answer {
+  padding: 3px 0;
+  color: #e5e5e5;
+  font-size: 15px;
+  line-height: 1.8;
+}
+
+.neo-answer > p {
+  font-size: 15px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.neo-activity {
+  background: #111111;
+  border: 1px solid var(--neo-border);
+  border-radius: 14px;
+  padding: 15px;
+}
+
+.neo-activity > p {
+  color: var(--neo-muted);
+  letter-spacing: 0.1em;
+}
+
+.neo-activity li {
+  padding: 3px 0;
+}
+
+.neo-approval {
+  background: #251f16;
+  border: 1px solid #72502e;
+  border-radius: 14px;
+  padding: 16px;
+}
+
+.neo-approval > p:first-child {
+  color: #ffcf93;
+}
+
+.neo-approval button.bg-white {
+  background: #ffbb70;
+  color: #211305;
+}
+
+.neo-preview {
+  background: #0a0a0a;
+  border: 1px solid #2e2e2e;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.neo-message-error {
+  padding: 14px 16px;
+  background: #301822;
+  color: #ffacba;
+  border: 1px solid #643044;
+  border-radius: 13px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.neo-transcript a {
+  transition: var(--neo-transition);
+}
+
+.neo-transcript a:hover {
+  color: var(--neo-primary-light);
+}
+
+.neo-chat-footer {
+  padding: 12px 24px 22px;
+  background: linear-gradient(
+    transparent,
+    var(--neo-bg) 40%
+  );
+}
+
+/* ========================================
+   TASK HISTORY
+======================================== */
+
+.neo-history-dialog {
+  width: min(580px, calc(100vw - 28px));
+  max-height: 85dvh;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+
+  background: #151515;
+  border: 1px solid #2e2e2e;
+  border-radius: 22px;
+  color: var(--neo-text);
+
+  box-shadow: 0 30px 120px #00000080;
+}
+
+.neo-history-dialog[open] {
+  animation: neo-appear 180ms ease-out;
+}
+
+.neo-history-dialog::backdrop {
+  background: #000000aa;
+  backdrop-filter: blur(7px);
+}
+
+.neo-history-content {
+  display: flex;
+  flex-direction: column;
+  max-height: 85dvh;
+}
+
+.neo-history-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 24px;
+  border-bottom: 1px solid var(--neo-border);
+}
+
+.neo-history-header h2 {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.neo-history-header p {
+  margin-top: 5px;
+  font-size: 13px;
+  color: var(--neo-secondary);
+}
+
+.neo-close-button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  color: var(--neo-secondary);
+  border-radius: 9px;
+}
+
+.neo-close-button:hover {
+  background: var(--neo-elevated);
+  color: white;
+}
+
+.neo-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.neo-history-item {
+  padding: 16px;
+  border: 1px solid var(--neo-border);
+  border-radius: 14px;
+  background: #1a1a1a;
+}
+
+.neo-history-item h3 {
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+
+.neo-history-meta,
+.neo-history-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--neo-muted);
+}
+
+.neo-history-footer {
+  justify-content: space-between;
+}
+
+.neo-history-footer button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--neo-primary-light);
+}
+
+.neo-history-footer button:hover {
+  color: white;
+}
+
+.neo-task-badge {
+  padding: 4px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  text-transform: capitalize;
+}
+
+.neo-task-badge.completed {
+  background: #18362f;
+  color: #6ee7b7;
+}
+
+.neo-task-badge.failed {
+  background: #3e1f2c;
+  color: #fda4af;
+}
+
+.neo-task-badge.cancelled {
+  background: #383025;
+  color: #fcd295;
+}
+
+.neo-history-error {
+  margin-bottom: 12px;
+  color: #fda4af;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.neo-empty-history {
+  display: grid;
+  place-items: center;
+  gap: 14px;
+  padding: 48px 16px;
+  color: var(--neo-secondary);
+  font-size: 14px;
+}
+
+/* ========================================
+   ANIMATIONS
+======================================== */
+
+@keyframes neo-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes neo-float {
+  0%, 100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes neo-breathe {
+  0%, 100% {
+    opacity: 0.6;
+    scale: 0.95;
+  }
+
+  50% {
+    opacity: 1;
+    scale: 1.08;
+  }
+}
+
+@keyframes neo-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@keyframes neo-appear {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ========================================
+   RESPONSIVE LAYOUT
+======================================== */
+
+@media (max-width: 1023px) {
+  .neo-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    height: 100dvh;
+    max-width: calc(100vw - 24px);
+    box-shadow: 20px 0 70px #00000060;
+  }
+
+  .neo-sidebar [role="separator"] {
+    display: none;
+  }
+
+  .neo-header {
+    padding-left: 64px;
+    padding-right: 16px;
+  }
+
+  .neo-sidebar li > div {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 640px) {
+  .neo-header {
+    min-height: 60px;
+    gap: 10px;
+  }
+
+  .neo-header-right {
+    gap: 12px;
+  }
+
+  .neo-header-button {
+    padding: 10px;
+  }
+
+  .neo-header-button span {
+    display: none;
+  }
+
+  .neo-status {
+    font-size: 11px;
+  }
+
+  .neo-welcome {
+    padding: 26px 16px;
+  }
+
+  .neo-orb {
+    width: 120px;
+    height: 120px;
+    margin-bottom: 20px;
+  }
+
+  .neo-orb-core {
+    width: 72px;
+    height: 72px;
+  }
+
+  .neo-orbit-three {
+    width: 112px;
+    height: 55px;
+  }
+
+  .neo-welcome-copy {
+    margin-bottom: 25px;
+  }
+
+  .neo-welcome-copy h1 {
+    font-size: 29px;
+  }
+
+  .neo-welcome-copy p {
+    font-size: 14px;
+    margin-top: 8px;
+  }
+
+  .neo-chat-footer {
+    padding: 8px 12px max(14px, env(safe-area-inset-bottom));
+  }
+
+  .neo-transcript > div {
+    padding-inline: 16px;
+  }
+
+  .neo-composer #neo-command {
+    font-size: 16px;
+  }
+
+  .neo-composer button[aria-label="Selected AI model"] {
+    max-width: 100px;
+  }
+
+  .neo-composer button[aria-label="Selected AI model"] span {
+    min-width: 0;
+  }
+
+  .neo-mode-selector {
+    height: 38px;
+    padding: 0 5px;
+  }
+
+  .neo-provider-menu {
+    position: fixed;
+    inset: auto 12px 12px 12px;
+    width: auto;
+    max-height: 80dvh;
+    margin: 0;
+  }
+
+  .neo-history-header {
+    padding: 18px;
+  }
+}
+
+@media (max-height: 720px) {
+  .neo-welcome {
+    padding-top: 20px;
+    padding-bottom: 20px;
+  }
+
+  .neo-orb {
+    width: 110px;
+    height: 110px;
+    margin-bottom: 18px;
+  }
+
+  .neo-orbit-three {
+    width: 108px;
+    height: 54px;
+  }
+
+  .neo-welcome-copy {
+    margin-bottom: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

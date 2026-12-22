@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
+import './App.css'
+
+import {
+  WelcomeScreen,
+  WorkspaceHeader,
+  ModeSelector,
+  TaskHistory,
+} from './components/NeoWorkspace'
 
 const STORAGE_KEY = 'neo.chats.v1'
 
@@ -9,6 +17,7 @@ const DEFAULT_PROVIDERS = [
   { id: 'openaicompatible', label: 'OpenAI-compatible (custom)', defaultBaseUrl: '', defaultModel: 'gpt-4o-mini', requiresApiKey: false },
   { id: 'anthropic', label: 'Anthropic (Claude)', defaultBaseUrl: 'https://api.anthropic.com', defaultModel: 'claude-3-5-sonnet-latest', requiresApiKey: true },
   { id: 'gemini', label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', defaultModel: 'gemini-3.1-flash-lite', requiresApiKey: true },
+  { id: 'crowllm', label: 'CrowLLM (GLM 5.3 Flash free)', defaultBaseUrl: 'https://crowllm.com/v1', defaultModel: 'glm-5.3-flash:free', defaultFallbackModels: ['glm-4.7-flash:free'], requiresApiKey: true },
 ]
 
 const ICONS = {
@@ -231,7 +240,7 @@ function MessageRow({ message, controls = null }) {
   if (message.role === 'user') {
     return (
       <div className="group flex flex-col items-end gap-1.5">
-        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-3xl bg-neutral-800 px-4 py-2.5 text-[15px] leading-6 text-neutral-100">
+        <div className="neo-user-message max-w-[85%] whitespace-pre-wrap break-words rounded-3xl bg-neutral-800 px-4 py-2.5 text-[15px] leading-6 text-neutral-100">
           {message.text}
         </div>
         <button
@@ -252,7 +261,7 @@ function MessageRow({ message, controls = null }) {
 
   return (
     <div className="flex gap-3">
-      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-neutral-800 via-neutral-900 to-black ring-1 ring-white/15">
+      <div className="neo-assistant-avatar mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-neutral-800 via-neutral-900 to-black ring-1 ring-white/15">
         <svg viewBox="0 0 24 24" className="h-4 w-4 text-white" fill="none" aria-hidden="true">
           <ellipse cx="12" cy="12" rx="9" ry="4.2" transform="rotate(-32 12 12)" stroke="currentColor" strokeOpacity="0.45" strokeWidth="1.4" />
           <path d="M12 7.2 15.2 12 12 16.8 8.8 12Z" fill="currentColor" className={message.running ? 'animate-pulse' : ''} />
@@ -330,7 +339,7 @@ function MessageRow({ message, controls = null }) {
         )}
 
         {controls?.previewOn && (
-          <div className="overflow-hidden rounded-xl border border-neutral-800 bg-black">
+          <div className="neo-preview">
             {controls.previewFrame || controls.previewUrl ? (
               <div className="relative">
                 <img
@@ -354,7 +363,7 @@ function MessageRow({ message, controls = null }) {
         )}
 
         {controls?.approval && (
-          <div className="space-y-2 rounded-xl border border-neutral-600 bg-neutral-900/80 px-4 py-3">
+          <div className="neo-approval space-y-2 rounded-xl border border-neutral-600 bg-neutral-900/80 px-4 py-3">
             <p className="text-[13px] font-medium text-white">
               Confirmation needed: {controls.approval.label || 'sensitive action'}
             </p>
@@ -384,7 +393,7 @@ function MessageRow({ message, controls = null }) {
 
         {/* Activity is only shown when the assistant actually used the browser. */}
         {(message.timeline || []).some((event) => event.type !== 'done') && (
-          <div className="rounded-xl border border-neutral-800 bg-neutral-950/70 px-3.5 py-2.5">
+          <div className="neo-activity rounded-xl border border-neutral-800 bg-neutral-950/70 px-3.5 py-2.5">
             <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Activity</p>
             <ul className="max-h-56 space-y-1 overflow-y-auto">
               {message.timeline.map((event, index) => (
@@ -446,7 +455,7 @@ function MessageRow({ message, controls = null }) {
         )}
 
         {message.answer && (
-          <div className="rounded-2xl border border-neutral-800 bg-neutral-900/40 px-4 py-3">
+          <div className="neo-answer">
             {message.acted && (
               <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Result</p>
             )}
@@ -471,7 +480,7 @@ function MessageRow({ message, controls = null }) {
         )}
 
         {message.error && (
-          <p className="rounded-xl border border-neutral-800 bg-neutral-900/60 px-3.5 py-2.5 text-[13px] text-neutral-300">
+          <p className="neo-message-error">
             {message.error}
           </p>
         )}
@@ -481,11 +490,16 @@ function MessageRow({ message, controls = null }) {
 }
 
 export default function App() {
+  const [connected, setConnected] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [executionMode, setExecutionMode] = useState('chat')
   const [chats, setChats] = useState(loadChats)
   const [activeChatId, setActiveChatId] = useState(null)
   const [input, setInput] = useState('')
   const [activeRun, setActiveRun] = useState(null)
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => window.matchMedia('(min-width: 1024px)').matches
+  )
   const [editingId, setEditingId] = useState(null)
   const [draftTitle, setDraftTitle] = useState('')
   const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -509,7 +523,7 @@ export default function App() {
     apiKeySource: 'none',
     providers: DEFAULT_PROVIDERS,
   })
-  const [aiDraft, setAiDraft] = useState({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b', apiKey: '' })
+  const [aiDraft, setAiDraft] = useState({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b', apiKey: '', fallbackModels: '' })
   const [aiModels, setAiModels] = useState([])
   const [aiTest, setAiTest] = useState('')
   const [testing, setTesting] = useState(false)
@@ -556,8 +570,18 @@ export default function App() {
   }, [sidebarWidth])
 
   function applyAiConfig(config) {
-    setAiConfig({ ...config, providers: config.providers?.length ? config.providers : DEFAULT_PROVIDERS })
-    setAiDraft({ provider: config.provider || 'ollama', baseUrl: config.baseUrl, model: config.model, apiKey: '' })
+    const providers = config.providers?.length ? config.providers : DEFAULT_PROVIDERS
+    setAiConfig({ ...config, providers })
+    const selected = providers.find((p) => p.id === (config.provider || 'ollama'))
+    setAiDraft({
+      provider: config.provider || 'ollama',
+      baseUrl: config.baseUrl,
+      model: config.model,
+      apiKey: '',
+      fallbackModels: Array.isArray(config.fallbackModels)
+        ? config.fallbackModels.join(', ')
+        : (selected?.defaultFallbackModels?.join(', ') || ''),
+    })
   }
 
   useEffect(() => {
@@ -585,10 +609,12 @@ export default function App() {
 
     socket.on('connect', () => {
       socketOkRef.current = true
+      setConnected(true)
       // Re-subscribe to the live preview after a (re)connect.
       if (previewIntentRef.current) socket.emit('neo:preview:start')
     })
     socket.on('disconnect', () => {
+      setConnected(false)
       socketOkRef.current = false
     })
 
@@ -624,7 +650,7 @@ export default function App() {
 
     // Live browser preview frames (CDP screencast of the task tab).
     socket.on('neo:frame', (frame) => {
-      if (!frame?.data) return
+      if (!previewIntentRef.current || !frame?.data) return
       setPreviewFrame(`data:image/jpeg;base64,${frame.data}`)
       setPreviewLive(true)
       setPreviewError('')
@@ -682,6 +708,7 @@ export default function App() {
       if (socketOkRef.current) return
       try {
         const data = await (await fetch('/api/status')).json()
+        setServerState(data)
         if (!data.running) return
         const sig = `${(data.steps || []).length}:${data.currentIndex}`
         if (sig === progressSigRef.current) return
@@ -748,7 +775,7 @@ export default function App() {
       content: '',
       answer: '',
       links: [],
-      mode: 'chat',
+      mode: executionMode,
       acted: false,
       timeline: [],
       paused: false,
@@ -797,7 +824,11 @@ export default function App() {
       const res = await fetch('/api/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: text, mode: 'chat', history }),
+        body: JSON.stringify({
+          command: text,
+          mode: executionMode,
+          history,
+        }),
       })
       let data
       try {
@@ -821,14 +852,19 @@ export default function App() {
           steps: finalSteps,
           timeline: data.timeline?.length ? data.timeline : message.timeline,
           currentIndex: -1,
-          completed: finalSteps.length,
+          completed: data.completed === false
+            ? 0
+            : finalSteps.length,
+          error: data.completed === false
+            ? 'The task did not complete.'
+            : '',
           title: data.title || '',
           url: data.url || '',
           screenshot: data.screenshot || null,
           content: data.content || '',
           answer: data.answer || '',
           links: data.links || [],
-          mode: data.mode || 'chat',
+          mode: data.mode || executionMode,
           acted: Boolean(data.acted),
         }))
       )
@@ -848,6 +884,9 @@ export default function App() {
         }))
       )
     } finally {
+      setPreviewOn(false)
+      setPreviewFrame('')
+      setPreviewLive(false)
       setActiveRun(null)
     }
   }
@@ -864,6 +903,9 @@ export default function App() {
   }
 
   function startNewChat() {
+    if (window.matchMedia('(max-width: 1023px)').matches) {
+      setSidebarOpen(false)
+    }
     setActiveChatId(null)
     setInput('')
     setEditingId(null)
@@ -872,6 +914,14 @@ export default function App() {
   }
 
   function deleteChat(id) {
+    if (activeRun?.chatId === id) {
+      window.alert('Stop the active command before deleting this chat.')
+      return
+    }
+
+    if (!window.confirm('Delete this chat from this browser?')) {
+      return
+    }
     setChats((prev) => prev.filter((chat) => chat.id !== id))
     if (activeChatId === id) setActiveChatId(null)
     if (editingId === id) setEditingId(null)
@@ -922,6 +972,7 @@ export default function App() {
       baseUrl: meta?.defaultBaseUrl || '',
       model: meta?.defaultModel || '',
       apiKey: '',
+      fallbackModels: meta?.defaultFallbackModels?.join(', ') || '',
     })
     setAiModels([])
     setAiTest('')
@@ -934,6 +985,12 @@ export default function App() {
         baseUrl: aiDraft.baseUrl,
         model: aiDraft.model,
         ...extra,
+      }
+      if (aiDraft.provider === 'crowllm') {
+        payload.fallbackModels = String(aiDraft.fallbackModels || '')
+          .split(',')
+          .map((m) => m.trim())
+          .filter(Boolean)
       }
       if (aiDraft.apiKey.trim()) payload.apiKey = aiDraft.apiKey.trim()
       const config = await (await fetch('/api/ai/config', {
@@ -1092,7 +1149,7 @@ export default function App() {
     // One surface: input on top, controls in a footer row. Height comes from the
     // textarea alone (see the auto-grow effect), so there is no dead space and
     // the bar does not jump on the first keystroke.
-    <div className="group relative rounded-2xl border border-white/10 bg-[#161616] transition-colors duration-150 focus-within:border-white/25 focus-within:bg-[#1a1a1a]">
+    <div className="neo-composer group relative rounded-2xl border border-white/10 bg-[#161616] transition-colors duration-150 focus-within:border-white/25 focus-within:bg-[#1a1a1a]">
       <label htmlFor="neo-command" className="sr-only">
         Command
       </label>
@@ -1104,12 +1161,22 @@ export default function App() {
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
+            if (
+              event.key === 'Enter' &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing
+            ) {
               event.preventDefault()
               send()
             }
           }}
-          placeholder="Ask anything..."
+          placeholder={
+            executionMode === 'task'
+              ? 'Describe a browser task for Neo…'
+              : executionMode === 'rules'
+                ? 'Enter a browser command…'
+                : 'Ask Neo anything or give it a task…'
+          }
           spellCheck={false}
           className="block w-full resize-none overflow-y-auto bg-transparent text-[15px] leading-6 text-neutral-100 placeholder:text-neutral-500"
         />
@@ -1131,6 +1198,12 @@ export default function App() {
           >
             <Icon name="mic" className={`h-[15px] w-[15px] ${listening ? 'animate-pulse' : ''}`} />
           </button>
+          <ModeSelector
+            value={executionMode}
+            onChange={setExecutionMode}
+            disabled={Boolean(activeRun)}
+          />
+
           <div className="relative">
             <button
               type="button"
@@ -1161,7 +1234,7 @@ export default function App() {
             return (
               <>
                 <div className="fixed inset-0 z-10" onClick={() => setModelOpen(false)} />
-                <div className="absolute bottom-full left-0 z-20 mb-2 w-80 rounded-xl border border-neutral-800 bg-[#1b1b1b] p-3 shadow-2xl shadow-black/60">
+                <div className="neo-provider-menu absolute bottom-full left-0 z-20 mb-2 w-80 rounded-xl border border-neutral-800 bg-[#1b1b1b] p-3 shadow-2xl shadow-black/60">
                   <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-neutral-500">AI provider</p>
                   <label className="mb-2 block text-[12px] text-neutral-400">
                     Provider
@@ -1199,6 +1272,19 @@ export default function App() {
                       </datalist>
                     )}
                   </label>
+                  {aiDraft.provider === 'crowllm' && (
+                    <label className="mb-2 block text-[12px] text-neutral-400">
+                      Fallback models
+                      <input
+                        value={aiDraft.fallbackModels}
+                        onChange={(event) => setAiDraft((draft) => ({ ...draft, fallbackModels: event.target.value }))}
+                        placeholder="glm-4.7-flash:free"
+                        title="Comma-separated free models tried, in order, when the main model is rate-limited (HTTP 429)."
+                        spellCheck={false}
+                        className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none placeholder:text-neutral-600 focus:border-neutral-600"
+                      />
+                    </label>
+                  )}
                   {aiDraft.provider !== 'ollama' && (
                     <label className="block text-[12px] text-neutral-400">
                       <span className="flex items-center justify-between">
@@ -1278,14 +1364,18 @@ export default function App() {
   )
 
   return (
-    <div className={`relative flex h-screen overflow-hidden bg-[#141414] text-neutral-100 ${resizing ? 'select-none' : ''}`}>
+    <div className={`neo-app relative flex h-screen overflow-hidden bg-[#141414] text-neutral-100 ${resizing ? 'select-none' : ''}`}>
       <button
         type="button"
         onClick={() => setSidebarOpen((open) => !open)}
         aria-label={sidebarOpen ? 'Close chat history' : 'Open chat history'}
         title={sidebarOpen ? 'Close chat history' : 'Open chat history'}
-        style={{ left: sidebarOpen ? sidebarWidth - 46 : 12 }}
-        className="fixed top-3 z-50 flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-800 bg-[#111]/95 text-neutral-400 transition-[left,colors] duration-150 hover:border-neutral-600 hover:text-white"
+        style={{
+          left: sidebarOpen
+            ? `min(${sidebarWidth - 46}px, calc(100vw - 70px))`
+            : 12,
+        }}
+        className="neo-sidebar-toggle fixed top-3 z-50 flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-800 bg-[#111]/95 text-neutral-400 transition-[left,colors] duration-150 hover:border-neutral-600 hover:text-white"
       >
         <Icon name={sidebarOpen ? 'x' : 'menu'} className="h-5 w-5" />
       </button>
@@ -1293,7 +1383,7 @@ export default function App() {
         <>
           <div className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={() => setSidebarOpen(false)} />
           <aside
-            className="relative z-40 flex shrink-0 flex-col border-r border-neutral-900 bg-[#0a0a0a] p-3"
+            className="neo-sidebar relative z-40 flex shrink-0 flex-col border-r border-neutral-900 bg-[#0a0a0a] p-3"
             style={{ width: sidebarWidth }}
           >
             <div className="border-b border-neutral-800/70 px-1 pb-3 pt-1">
@@ -1324,6 +1414,7 @@ export default function App() {
                 return (
                   <li
                     key={chat.id}
+                      aria-current={isActive ? 'true' : undefined}
                     className={`group relative flex items-center rounded-xl transition ${
                       isActive
                         ? 'bg-neutral-800/80 text-white'
@@ -1411,35 +1502,88 @@ export default function App() {
         </>
       )}
 
-      <main className="relative flex min-w-0 flex-1 flex-col bg-[#141414]">
+      <main className="neo-main relative flex min-w-0 flex-1 flex-col">
+
+        <WorkspaceHeader
+          connected={connected}
+          serverState={serverState}
+          sidebarOpen={sidebarOpen}
+          activeChat={activeChat}
+          onHistory={() => setHistoryOpen(true)}
+        />
+
+        {activeRun && activeRun.chatId !== activeChatId && (
+          <div className="flex items-center justify-between gap-3 border-b border-neutral-800 bg-neutral-900/70 px-5 py-3 text-sm text-neutral-200">
+            <span>
+              {serverState?.approval
+                ? 'A task needs your approval.'
+                : 'A command is running in another chat.'}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => selectChat(activeRun.chatId)}
+              className="shrink-0 rounded-lg border border-neutral-700 bg-neutral-800/80 px-3 py-1.5 text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-700"
+            >
+              View task
+            </button>
+          </div>
+        )}
+
         {hasMessages ? (
           <>
-            <div className="flex-1 overflow-y-auto">
+            <div className="neo-transcript flex-1 overflow-y-auto">
               <div className="mx-auto w-full max-w-3xl space-y-7 px-6 pb-6 pt-8">
+
                 {activeChat.messages.map((message) => (
                   <MessageRow
                     key={message.id}
                     message={message}
-                    controls={activeRun?.messageId === message.id ? runControls : null}
+                    controls={
+                      activeRun?.messageId === message.id
+                        ? runControls
+                        : null
+                    }
                   />
                 ))}
+
                 <div ref={endRef} />
               </div>
             </div>
-            <div className="px-6 pb-7 pt-2">
-              <div className="mx-auto w-full max-w-3xl">{composer}</div>
+
+            <div className="neo-chat-footer">
+              <div className="mx-auto w-full max-w-3xl">
+                {composer}
+              </div>
             </div>
           </>
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center px-6">
-            <div className="w-full max-w-3xl translate-y-[7vh]">
-              <h1 className="mb-6 text-center text-2xl font-medium tracking-tight text-neutral-400 sm:text-3xl">
-                What&apos;s on your mind today?
-              </h1>
-              {composer}
-            </div>
-          </div>
+          <WelcomeScreen
+            composer={composer}
+            listening={listening}
+            running={Boolean(activeRun)}
+          />
         )}
+
+        <TaskHistory
+          open={historyOpen}
+          onClose={() => setHistoryOpen(false)}
+          running={Boolean(activeRun)}
+          onReuse={(command, mode) => {
+            setInput(command)
+
+            setExecutionMode(
+              ['chat', 'task', 'rules'].includes(mode)
+                ? mode
+                : 'chat'
+            )
+
+            requestAnimationFrame(() => {
+              inputRef.current?.focus()
+            })
+          }}
+        />
+
       </main>
     </div>
   )
