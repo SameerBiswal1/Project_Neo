@@ -153,8 +153,10 @@ app.post('/api/run', async (req, res) => {
 
     const approveAction = async (action, sensitive) => {
       const label = describeAIAction(action);
+      // Register the request before broadcasting so the broadcast includes it.
+      const pending = taskManager.requestApproval(action, sensitive, label);
       broadcastState();
-      const verdict = await taskManager.requestApproval(action, sensitive, label);
+      const verdict = await pending;
       broadcastState();
       return verdict;
     };
