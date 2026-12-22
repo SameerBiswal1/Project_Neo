@@ -37,6 +37,8 @@ const SITES = {
   x: 'https://x.com',
   instagram: 'https://www.instagram.com',
   facebook: 'https://www.facebook.com',
+  whatsapp: 'https://web.whatsapp.com',
+  whatsappweb: 'https://web.whatsapp.com',
   stackoverflow: 'https://stackoverflow.com',
   chatgpt: 'https://chatgpt.com',
   netflix: 'https://www.netflix.com',
@@ -51,6 +53,8 @@ const SEARCH_INPUTS = [
   'input[name="field-keywords"]',  // Amazon
   'input[type="search"]',
   'input[role="searchbox"]',
+  '[role="searchbox"]',
+  '[role="textbox"][aria-label*="search" i]',
   'input[placeholder*="search" i]',
   'input[aria-label*="search" i]',
 ];
@@ -114,6 +118,22 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// True when two URLs are the same page (ignoring trailing slash and hash).
+// Following commands must continue on the already-open tab instead of
+// reloading/restarting the page when it is already at the target URL.
+function samePageUrl(a, b) {
+  try {
+    const norm = (value) => {
+      const u = new URL(String(value || ''));
+      const pathname = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, '') : u.pathname;
+      return `${u.protocol}//${u.host.toLowerCase()}${pathname}${u.search}`;
+    };
+    return norm(a) === norm(b);
+  } catch {
+    return false;
+  }
+}
+
 function stripQuotes(text) {
   const value = String(text || '').trim();
   for (const [open, close] of [['"', '"'], ["'", "'"], ['\u201c', '\u201d']]) {
@@ -122,6 +142,15 @@ function stripQuotes(text) {
     }
   }
   return value;
+}
+
+// Page snapshots label elements as `input: "Type a message"` / `button: "Send"`.
+// Models copy that whole string back as a target, so strip the role prefix and
+// quotes before matching the real field or button.
+function normalizeTargetLabel(text) {
+  let label = stripQuotes(text || '');
+  label = label.replace(/^(?:input|textbox|text\s*box|searchbox|search\s*box|field|textarea|text\s*area|contenteditable|editable|button|link|tab|menu\s*item|list\s*item|listitem|row|option|checkbox|radio|switch)\s*:\s*/i, '');
+  return stripQuotes(label).trim();
 }
 
 async function maximizeWindow(context, page) {
@@ -193,6 +222,9 @@ function launchOptions({ sandbox, stealth }) {
     // software" infobar. Hidden by default args, not by an extra flag, so it
     // does not trigger the unsupported-flag banner.
     ignoreDefaultArgs: ['--enable-automation'],
+    // WhatsApp calls need mic/camera without a permission bubble blocking
+    // the task tab; grant them to Neo's own persistent profile only.
+    permissions: ['microphone', 'camera'],
     args: stealth ? ['--disable-blink-features=AutomationControlled'] : undefined,
   };
 }
@@ -460,7 +492,7 @@ async function getPageInfo() {
 async function dismissConsent(page) {
   const button = page.getByRole('button', { name: /^(?:accept all|reject all|i agree|accept|agree)$/i }).first();
   try {
-    await button.waitFor({ state: 'visible', timeout: 1500 });
+    await button.waitFor({ state: 'visible', timeout: 600 });
     await button.click();
     await page.waitForLoadState('domcontentloaded').catch(() => {});
   } catch {
@@ -468,16 +500,19 @@ async function dismissConsent(page) {
   }
 }
 
-async function findSearchInput(page) {
-  for (const selector of SEARCH_INPUTS) {
-    const input = page.locator(selector).first();
-    try {
-      await input.waitFor({ state: 'visible', timeout: 1200 });
-      return input;
-    } catch {
-      // Try the next selector.
+async function findSearchInput(page, timeoutMs = 12000) {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    for (const selector of SEARCH_INPUTS) {
+      const input = page.locator(selector).first();
+      try {
+        await input.waitFor({ state: 'visible', timeout: 300 });
+        return input;
+      } catch {
+        // Try the next selector.
+      }
     }
-  }
+  } while (Date.now() < deadline);
   return null;
 }
 
@@ -487,6 +522,9 @@ async function findSearchInput(page) {
 async function openWebsite(target) {
   const page = await ensureTaskPage();
   const url = resolveUrl(target);
+  // Already on this exact page (e.g. a follow-up command on the same tab):
+  // keep the current page/scroll/video instead of reloading it.
+  if (page.url() !== 'about:blank' && samePageUrl(page.url(), url)) return;
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await dismissConsent(page);
 }
@@ -501,7 +539,7 @@ const GENERIC_TARGET_WORDS = new Set([
 ]);
 
 function cleanClickTarget(text) {
-  let label = stripQuotes(text || '').trim();
+  let label = normalizeTargetLabel(text);
   label = label.replace(/^(?:click|press|tap)\s+(?:on\s+)?/i, '');
   label = label.replace(/^(?:the\s+|a\s+|an\s+)?(?:button|link|tab)\s+(?:that\s+says\s+|which\s+says\s+|labeled\s+|named\s+|called\s+)?/i, '');
   label = label.replace(/\s+(?:button|link|tab|text)$/i, '');
@@ -531,6 +569,9 @@ async function resolveClickTarget(page, text) {
     page.getByRole('button', { name: re }),
     page.getByRole('link', { name: re }),
     page.getByRole('tab', { name: re }),
+    page.getByRole('listitem', { name: re }),
+    page.locator('[data-testid^="list-item"]').filter({ hasText: re }),
+    page.locator('[role="listitem"], [role="option"], [role="row"]').filter({ hasText: re }),
     page.locator(`[aria-label*="${attrValue}" i], [title*="${attrValue}" i]`),
   ];
 
@@ -577,7 +618,8 @@ async function clickElement(text) {
   const pagesBefore = context.pages().length;
   // Don't block on navigation when the clicked link opens a new tab.
   await target.click({ noWaitAfter: true, timeout: 8000 });
-  await page.waitForTimeout(2000);
+  await page.waitForLoadState('domcontentloaded').catch(() => {});
+  await page.waitForTimeout(900);
   const pages = context.pages();
   if (pages.length > pagesBefore) {
     const opened = [...pages].reverse().find((p) => p !== session.appPage && !isAppPage(p));
@@ -637,7 +679,7 @@ function fieldSelectorsFor(token) {
 }
 
 async function findField(page, target) {
-  const raw = stripQuotes(target || '');
+  const raw = normalizeTargetLabel(target || '');
   const cleaned = raw
     .replace(/^(?:the|a|an)\s+/i, '')
     .replace(/\s+(?:field|box|input|area|bar|textbox|entry|form\s*field)$/i, '')
@@ -652,11 +694,13 @@ async function findField(page, target) {
   // 2) Label / placeholder / accessible name.
   if (cleaned) {
     const re = new RegExp(escapeRegExp(cleaned), 'i');
+    const attrValue = cleaned.replace(/["\\]/g, '\\$&');
     const candidates = [
       page.getByLabel(re),
       page.getByPlaceholder(re),
       page.getByRole('textbox', { name: re }),
       page.getByRole('searchbox', { name: re }),
+      page.locator(`[aria-label*="${attrValue}" i], [placeholder*="${attrValue}" i], [title*="${attrValue}" i]`),
     ];
     for (const locator of candidates) {
       const found = await firstUsableField(locator);
@@ -708,7 +752,7 @@ async function enterText(text, target, { submit = false } = {}) {
   if (submit) {
     await page.keyboard.press('Enter');
     await page.waitForLoadState('domcontentloaded').catch(() => {});
-    await page.waitForTimeout(1500);
+    await page.waitForTimeout(900);
   }
   await page.waitForTimeout(300);
 }
@@ -720,7 +764,7 @@ async function pressKey(key) {
   await page.keyboard.press(resolved);
   if (resolved === 'Enter') {
     await page.waitForLoadState('domcontentloaded').catch(() => {});
-    await page.waitForTimeout(1500);
+    await page.waitForTimeout(1200);
   } else {
     await page.waitForTimeout(200);
   }
@@ -786,7 +830,20 @@ async function searchWeb(query, site) {
   }
   await dismissConsent(page);
 
-  let input = await findSearchInput(page);
+  let pageHost = '';
+  try { pageHost = new URL(page.url()).hostname.toLowerCase().replace(/^www\./, ''); } catch { /* ignore */ }
+  // On WhatsApp the field may be collapsed behind a chat; poll briefly first,
+  // then reveal via New chat below instead of waiting out the full timeout.
+  let input = await findSearchInput(page, pageHost === 'web.whatsapp.com' ? 3000 : 12000);
+  if (!input && pageHost === 'web.whatsapp.com') {
+    const reveal = await firstVisible(page.getByRole('button', { name: /^new chat$/i }), 4)
+      || await firstVisible(page.locator('[aria-label="New chat" i], [title="New chat" i]'), 4);
+    if (reveal) {
+      await reveal.click({ timeout: 4000 }).catch(() => {});
+      await page.waitForTimeout(1000);
+      input = await findSearchInput(page, 8000);
+    }
+  }
   if (!input && !site) {
     // This page has no search box - fall back to Google.
     await openWebsite('google');
@@ -802,9 +859,94 @@ async function searchWeb(query, site) {
 
   await input.click();
   await input.fill(query);
-  await input.press('Enter');
+  await page.keyboard.press('Enter');
   await page.waitForLoadState('domcontentloaded').catch(() => {});
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(1300);
+}
+
+// Open the WhatsApp chat whose row title starts with the given name (or
+// contains it). Chat rows are plain divs, not buttons/links, so clickElement
+// cannot find them by accessible name. Polls briefly because the filtered
+// list updates asynchronously after a search.
+async function clickChatByName(name) {
+  const page = await ensureTaskPage();
+  const label = normalizeTargetLabel(name);
+  if (!label) throw new Error('No chat name was provided.');
+  const rowText = new RegExp(`^${escapeRegExp(label)}($|\\s)`, 'i');
+  const textRe = new RegExp(escapeRegExp(label), 'i');
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    const candidates = [
+      page.locator('[data-testid^="list-item"]').filter({ hasText: rowText }),
+      page.locator('[role="listitem"], [role="option"], [role="row"]').filter({ hasText: rowText }),
+      page.getByText(textRe, { exact: false }),
+    ];
+    for (const locator of candidates) {
+      const found = await firstVisible(locator, 10);
+      if (!found) continue;
+      await found.scrollIntoViewIfNeeded().catch(() => {});
+      await found.click({ timeout: 5000 });
+      await page.waitForTimeout(2500);
+      return;
+    }
+    await page.waitForTimeout(600);
+  }
+  throw new Error(`Could not find a WhatsApp chat matching "${label}".`);
+}
+
+// True when the sent text is visible in the conversation and the message
+// editor no longer holds it (Enter sent it instead of leaving it typed).
+async function verifyWhatsAppMessageSent(text) {
+  const page = currentTaskPage();
+  if (!page) return false;
+  try {
+    return await page.evaluate((msg) => {
+      const editor = document.querySelector('[aria-label^="Type a message" i], [contenteditable="true"][data-tab="10"]');
+      const editorText = editor ? (editor.innerText || '').trim() : '';
+      const inPage = (document.body.innerText || '').includes(msg);
+      return Boolean(msg) && inPage && editorText !== msg;
+    }, String(text || ''));
+  } catch {
+    return false;
+  }
+}
+
+// Click the WhatsApp voice/video call button in the open chat header.
+async function clickWhatsAppCallButton(kind = 'voice') {
+  const page = await ensureTaskPage();
+  const label = kind === 'video' ? 'Video call' : 'Voice call';
+  const re = new RegExp(label, 'i');
+  const candidates = [
+    page.getByRole('button', { name: re }),
+    page.locator(`[aria-label="${label}" i], [title="${label}" i]`),
+  ];
+  for (const locator of candidates) {
+    const found = await firstVisible(locator, 6);
+    if (!found) continue;
+    await found.click({ timeout: 6000 });
+    await page.waitForTimeout(3000);
+    return label;
+  }
+  throw new Error(`Could not find the "${label}" button in the open WhatsApp chat.`);
+}
+
+// True when a WhatsApp call UI is up: an End-call/Mute control or a
+// calling/ringing label is present after clicking the call button.
+async function verifyWhatsAppCallStarted() {
+  const page = currentTaskPage();
+  if (!page) return false;
+  try {
+    return await page.evaluate(() => {
+      const labelled = [...document.querySelectorAll('[aria-label], [title]')]
+        .map((el) => `${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`.toLowerCase())
+        .join(' ');
+      if (/end call|hang up|mute|unmute/.test(labelled)) return true;
+      const text = (document.body.innerText || '').toLowerCase();
+      return /calling|ringing|connecting/.test(text);
+    });
+  } catch {
+    return false;
+  }
 }
 
 // Open the Nth search result link.
@@ -813,7 +955,12 @@ async function openSearchResult(index) {
   const { context } = session;
   let target = null;
   for (const selector of RESULT_SELECTORS) {
-    const candidate = page.locator(selector).nth(index - 1);
+    // Skip selectors with no matches immediately; waiting 3s on each of the
+    // non-matching site selectors (e.g. Google/Bing/DuckDuckGo before the
+    // YouTube one) added ~9s to every YouTube open-result step.
+    const locator = page.locator(selector);
+    if ((await locator.count().catch(() => 0)) === 0) continue;
+    const candidate = locator.nth(index - 1);
     try {
       await candidate.waitFor({ state: 'visible', timeout: 3000 });
       target = candidate;
@@ -828,7 +975,7 @@ async function openSearchResult(index) {
   await target.scrollIntoViewIfNeeded().catch(() => {});
   // Some Google results open a new tab; don't wait for navigation on this page.
   await target.click({ noWaitAfter: true });
-  await page.waitForTimeout(2500);
+  await page.waitForTimeout(1000);
 
   const pages = context.pages();
   if (pages.length > pagesBefore) {
@@ -841,7 +988,52 @@ async function openSearchResult(index) {
     }
   }
   await page.waitForLoadState('domcontentloaded').catch(() => {});
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(800);
+}
+
+// Open the first search result whose title contains every keyword
+// (all lowercase). Used when the user asked for a specific kind of video
+// ("play the trailer"): result #1/#2 by position are often breakdown or
+// reaction videos, so position alone picks the wrong video. Polls briefly
+// while results render. Returns { matchedText, title, url } of the opened page.
+async function openResultByTitleKeywords(keywords) {
+  let page = await ensureTaskPage();
+  const { context } = session;
+  const wanted = (Array.isArray(keywords) ? keywords : [keywords])
+    .map((k) => String(k || '').toLowerCase().trim()).filter(Boolean);
+  if (!wanted.length) throw new Error('No title keywords were provided.');
+  const deadline = Date.now() + 12000;
+  while (Date.now() < deadline) {
+    for (const selector of RESULT_SELECTORS) {
+      const locator = page.locator(selector);
+      const count = await locator.count().catch(() => 0);
+      for (let i = 0; i < Math.min(count, 12); i++) {
+        const candidate = locator.nth(i);
+        if (!(await candidate.isVisible().catch(() => false))) continue;
+        const text = ((await candidate.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+        const haystack = text.toLowerCase();
+        if (!wanted.every((k) => haystack.includes(k))) continue;
+        const pagesBefore = context.pages().length;
+        await candidate.scrollIntoViewIfNeeded().catch(() => {});
+        await candidate.click({ noWaitAfter: true, timeout: 8000 });
+        await page.waitForTimeout(2500);
+        const pages = context.pages();
+        if (pages.length > pagesBefore) {
+          const opened = [...pages].reverse().find((p) => p !== session.appPage && !isAppPage(p));
+          if (opened) {
+            session.page = opened;
+            page = session.page;
+            watchTaskPage(session.page);
+          }
+        }
+        await page.waitForLoadState('domcontentloaded').catch(() => {});
+        await page.waitForTimeout(1500);
+        return { matchedText: text.slice(0, 200), title: await page.title().catch(() => ''), url: page.url() };
+      }
+    }
+    await page.waitForTimeout(700);
+  }
+  throw new Error(`Could not find a search result containing "${wanted.join(' ')}" on ${page.url()}.`);
 }
 
 // Screenshot: capture the current page into screenshots/.
@@ -1068,18 +1260,23 @@ async function getPageSnapshot(maxElements = 40) {
     const title = await page.title().catch(() => '');
     const elements = await page.evaluate((limit) => {
       const seen = new Set();
-      const out = [];
-      const nodes = document.querySelectorAll('a, button, input, textarea, select, [role="button"], [role="link"]');
+      const fields = [];
+      const controls = [];
+      const nodes = document.querySelectorAll('a, button, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [contenteditable="true"], [data-testid^="list-item"], [role="option"]');
       for (const el of nodes) {
-        if (out.length >= limit) break;
         const rect = el.getBoundingClientRect();
         if (rect.width < 2 || rect.height < 2) continue;
         const style = getComputedStyle(el);
         if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
 
         const tag = el.tagName.toLowerCase();
-        const role = tag === 'a' ? 'link' : (tag === 'input' || tag === 'textarea' || tag === 'select' ? 'input' : 'button');
-        const label = (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.innerText || el.getAttribute('title') || el.value || '')
+        const roleAttr = (el.getAttribute('role') || '').toLowerCase();
+        const editable = el.isContentEditable || roleAttr === 'textbox' || roleAttr === 'searchbox' || tag === 'input' || tag === 'textarea' || tag === 'select';
+        const role = tag === 'a' ? 'link' : (editable ? 'input' : 'button');
+        const named = el.getAttribute('aria-label') || el.getAttribute('placeholder') || '';
+        const isRow = el.matches('[data-testid^="list-item"], [role="option"], [role="row"]');
+        const rowTitle = isRow ? (el.innerText || '').split('\n').map((part) => part.trim()).find(Boolean) || '' : '';
+        const label = (named || (isRow ? rowTitle : el.innerText) || el.getAttribute('title') || el.value || '')
           .replace(/\s+/g, ' ')
           .trim()
           .slice(0, 60);
@@ -1087,9 +1284,9 @@ async function getPageSnapshot(maxElements = 40) {
         const entry = `${role}: "${label}"`;
         if (seen.has(entry)) continue;
         seen.add(entry);
-        out.push(entry);
+        (editable ? fields : controls).push(entry);
       }
-      return out;
+      return [...fields, ...controls].slice(0, limit);
     }, maxElements);
     return { url: page.url(), title, elements };
   } catch {
@@ -1198,11 +1395,18 @@ module.exports = {
   // actions
   openWebsite,
   clickElement,
+  clickChatByName,
+  clickWhatsAppCallButton,
+  verifyWhatsAppCallStarted,
+  verifyWhatsAppMessageSent,
+  normalizeTargetLabel,
+  samePageUrl,
   enterText,
   pressKey,
   scrollPage,
   searchWeb,
   openSearchResult,
+  openResultByTitleKeywords,
   takeScreenshot,
   readPageContent,
   goBackPage,
