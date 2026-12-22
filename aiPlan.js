@@ -123,11 +123,49 @@ function validUrl(value, config = {}) {
   if (!config.allowPrivateUrls && isPrivateHost(parsed.hostname)) {
     throw new Error('Navigation to localhost/private network addresses is blocked for AI plans.');
   }
+  // Models often navigate straight to a YouTube results URL built from the
+  // whole instruction. Clean its query like a search action so the word
+  // "trailer" (and other intent nouns) survives into the actual search.
+  try {
+    if (parsed.hostname.toLowerCase().replace(/^www\./, '') === 'youtube.com' && parsed.pathname === '/results') {
+      const rawQuery = parsed.searchParams.get('search_query');
+      if (rawQuery) {
+        const cleaned = cleanSearchQuery(rawQuery);
+        if (cleaned !== rawQuery) {
+          parsed.searchParams.set('search_query', cleaned);
+          return parsed.toString();
+        }
+      }
+    }
+  } catch {
+    // Keep the original URL if the query cannot be cleaned.
+  }
   return url;
 }
 
 function validSite(value, config = {}) {
-  const site = cleanString(value, LIMITS.site, 'site').toLowerCase().replace(/^www\./, '');
+  const raw = cleanString(value, LIMITS.site, 'site').toLowerCase();
+  const compact = raw.replace(/\s+/g, '');
+  if (SITE_NAMES.includes(compact)) return compact;
+  // Models often pass a full URL ("https://web.whatsapp.com/") or a bare host
+  // ("www.google.com") as the site. Reduce it to the hostname the search runs on.
+  let candidate = raw.trim();
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) {
+    candidate = `https://${candidate.replace(/^\/+/, '')}`;
+  }
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error(`The site "${raw}" is not supported.`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`The site "${raw}" is not supported.`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Sites with credentials are not allowed in an AI plan.');
+  }
+  const site = parsed.hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
   const known = SITE_NAMES.includes(site) || /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(site);
   if (!known) throw new Error(`The site "${site}" is not supported.`);
   if (!config.allowPrivateUrls && !SITE_NAMES.includes(site) && isPrivateHost(site)) {
@@ -142,6 +180,27 @@ function validNumber(value, label, min, max) {
     throw new Error(`${label} must be a number between ${min} and ${max}.`);
   }
   return number;
+}
+
+// Models often copy the whole instruction into the search query
+// ("avengers doomsday and play doomsday trailer", "Mine then send a
+// massage : hi"). Cut the trailing instruction clause so the search itself
+// matches pages/chats. Plain topics are untouched ("rock and roll music").
+function cleanSearchQuery(value) {
+  let query = cleanString(value, LIMITS.query, 'query');
+  query = query.replace(/[\\\s]+$/, '').trim();
+  query = query.replace(/^(?:search(?:\s+for)?|find)\s+/i, '');
+  const clause = /\s+(?:and\s+then|then|and)\s+(?:play|open|watch|send|click|type|go\s+to|navigate|search|find)\b.*$/i.exec(query);
+  query = query.replace(/\s+(?:and\s+then|then|and)\s+(?:play|open|watch|send|click|type|go\s+to|navigate|search|find)\b.*$/i, '');
+  query = query.replace(/\s+then\b.*$/i, '').trim();
+  // "and play the Avengers doomsday trailer": the cut clause repeats the
+  // topic and names what to play. Keep "trailer" in the search itself,
+  // otherwise results are breakdown videos instead of the official trailer.
+  if (clause && /\btrailer\b/i.test(clause[0]) && !/\btrailer\b/i.test(query)) {
+    query = `${query} trailer`;
+  }
+  if (!query) throw new Error('query is empty.');
+  return query;
 }
 
 // Converts a model-produced JSON array into the strict internal action shape.
@@ -176,7 +235,7 @@ function validatePlan(raw, config = {}) {
         action.target = validUrl(item.url ?? item.target, config);
         break;
       case 'search':
-        action.query = cleanString(item.query, LIMITS.query, 'query');
+        action.query = cleanSearchQuery(item.query);
         if (item.site !== undefined && item.site !== null && item.site !== '') {
           action.site = validSite(item.site, config);
         } else {

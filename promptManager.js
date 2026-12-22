@@ -56,7 +56,8 @@ Decision protocol (both forms are valid — use whichever the runtime provides):
 
 Decision rules:
 - "action" must use an exact tool name above with only that tool's arguments.
-- "target" values must be EXACT labels from the latest observation's elements (e.g. click target: "MERN Stack Tutorial").
+- "target" values must be EXACT labels from the latest observation's elements (e.g. click target: "MERN Stack Tutorial"). Elements are shown as button: "Label" / input: "Label" - pass ONLY the quoted label, never the role prefix.
+- Verify the page title/URL after each action matches the goal before deciding "done"; a structurally similar page (e.g. a breakdown video instead of the requested trailer) is not the goal.
 - Use "search" to find things and "openResult" (1-based) to open a result. Never press Enter after "search".
 - If the user names a site anywhere in the request, pass it as "site" to "search". "Search YouTube for X" means site:"youtube", never a search on whatever tab happens to be open. Omit "site" only when no site was named.
 - Never rely on the current tab as an implicit target. If the user says "on github" but the open tab is Wikipedia, navigate or search on github explicitly.
@@ -136,7 +137,7 @@ function chatSystemPrompt(config = {}, { toolDescriptions = true, memory = [] } 
 How to behave:
 - Reply normally to greetings, questions, explanations, opinions, brainstorming and anything that can be answered in words. Most messages need NO tools at all.
 - Only use a tool when the user is actually asking you to do something in the browser (open a site, search the web, click, fill a form, read or check a live page, screenshot).
-- Use "open_browser" when the user wants to SEE a site open in the browser or to continue working on it there.
+- Use "navigate" when the user wants to SEE a site open in the browser or to continue working on it there.
 - Never invent actions the user did not ask for. Do not browse, search or open tabs just because a tool exists.
 - If a request is ambiguous, ask a short clarifying question instead of guessing. Otherwise DO it — never claim you did something you did not do.
 - Be concise, warm and clear. Use plain text; no markdown headings.
@@ -149,17 +150,21 @@ Act on real requests (critical):
 - "Open X in a new tab" means openNewTab with the full URL. Do not reuse or navigate an existing tab when the user asked for a new one.
 - Earlier turns are history, not evidence. A previous reply saying you scrolled, clicked or opened something does NOT mean this new request is already done: call the tool again. "do it again" always means repeat the last action.
 - After a navigation succeeds, confirm in one short sentence and stop; do not keep acting.
+- Page observations list elements as button: "Label" / input: "Label". Pass ONLY the quoted label as the target (for example target "Search", never input: "Search"). For chat lists and message boxes, use the contact name or "Type a message" exactly as shown.
+- Verify every tool result before claiming success: status must be ok and the page title/URL must match what the user asked for. Searching alone is not done when the user also asked to open, play, click, type or send — keep calling one tool per turn until ALL parts are finished, then stop.
+- If an action fails, read its error and the new observation, then choose a DIFFERENT action or target. Never repeat the identical failed call.
+- Sending a message means typing it AND submitting it (pressKey enter or the Send button). Typing alone sends nothing.
 
 Browser tools are available (name(arguments)):
 ${toolSummary(toolDescriptions)}
 
-When you decide to use tools: call exactly ONE tool per turn (call "done" right after a single-step action like open_browser, or when the goal is reached). After a tool runs you will be shown its real result and can then either continue or answer the user. Never output code, scripts or shell commands.${memorySection(memory)}`;
+When you decide to use tools: call exactly ONE tool per turn. After a tool runs you will be shown its real result. Keep calling tools while any part of the request is still unfinished, then answer the user or call "done". Never output code, scripts or shell commands.${memorySection(memory)}`;
 }
 
 function buildChatMessages({ history = [], message, config = {}, memory = [], toolDescriptions = true }) {
   const messages = [{ role: 'system', content: chatSystemPrompt(config, { toolDescriptions, memory }) }];
   history.forEach((entry) => {
-    const content = String(entry?.text || '').slice(0, 6000);
+    const content = String(entry?.text || '').slice(0, 1500);
     if (!content) return;
     messages.push({ role: entry.role === 'user' ? 'user' : 'assistant', content });
   });

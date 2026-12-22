@@ -16,6 +16,10 @@ module.exports = {
     const body = {
       model: config.model,
       stream: false,
+      // Keep the model resident between tasks: Ollama's short default idle
+      // unload made the first task after a pause pay a full 7B reload
+      // (measured 25s cold vs 3.6s for the same greeting when warm).
+      keep_alive: '30m',
       messages,
       options: {
         temperature: config.temperature ?? 0.2,
