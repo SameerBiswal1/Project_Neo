@@ -27,10 +27,26 @@
       html,
       body {
         margin: 0;
-        background: #efe7d4;
-        color: #1f1b18;
+        background: var(--color-panel, #efe7d4);
+        color: var(--color-ink, #1f1b18);
       }
     </style>
+    <script>
+      // Apply the saved theme before first paint so a dark choice does not
+      // flash the light canvas while React mounts.
+      (function () {
+        try {
+          var saved = localStorage.getItem('neo.theme')
+          var dark =
+            saved === 'dark' ||
+            ((!saved || saved === 'system') &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+        } catch (error) {
+          document.documentElement.dataset.theme = 'light'
+        }
+      })()
+    </script>
   </head>
 
   <body>

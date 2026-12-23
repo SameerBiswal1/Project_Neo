@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
 
-import { ModeSelector, TaskHistory } from './components/NeoWorkspace'
+import { ConfirmDeleteChat, ModeSelector, SettingsDialog, TaskHistory } from './components/NeoWorkspace'
 
 const STORAGE_KEY = 'neo.chats.v1'
 
@@ -555,6 +555,7 @@ export default function App() {
   const [activeRun, setActiveRun] = useState(null)
   const [executionMode, setExecutionMode] = useState('chat')
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [pendingDeleteId, setPendingDeleteId] = useState(null)
   const [sidebarOpen, setSidebarOpen] = useState(
     () => window.matchMedia('(min-width: 1024px)').matches
   )
@@ -570,7 +571,30 @@ export default function App() {
     return 256
   })
   const [resizing, setResizing] = useState(false)
-  const [modelOpen, setModelOpen] = useState(false)
+  const [panelWidth, setPanelWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('neo.panel.width'))
+      if (Number.isFinite(saved) && saved >= 320 && saved <= 900) return saved
+    } catch {
+      // Storage unavailable.
+    }
+    return 420
+  })
+  const [panelResizing, setPanelResizing] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem('neo.theme')
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved
+    } catch {
+      // Storage unavailable.
+    }
+    return 'system'
+  })
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia('(prefers-color-scheme: dark)').matches
+  )
+  const resolvedTheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme
   const [listening, setListening] = useState(false)
   const [voiceNotice, setVoiceNotice] = useState('')
   const [aiConfig, setAiConfig] = useState({
@@ -581,10 +605,6 @@ export default function App() {
     apiKeySource: 'none',
     providers: DEFAULT_PROVIDERS,
   })
-  const [aiDraft, setAiDraft] = useState({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b', apiKey: '', fallbackModels: '' })
-  const [aiModels, setAiModels] = useState([])
-  const [aiTest, setAiTest] = useState('')
-  const [testing, setTesting] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [serverState, setServerState] = useState(null)
   const [previewOn, setPreviewOn] = useState(false)
@@ -602,6 +622,7 @@ export default function App() {
   const activeRunRef = useRef(null)
   const socketOkRef = useRef(false)
   const resizeStartRef = useRef({ x: 0, width: 288 })
+  const panelResizeStartRef = useRef({ x: 0, width: 420 })
   const recognitionRef = useRef(null)
   const voiceBaseRef = useRef('')
 
@@ -628,19 +649,39 @@ export default function App() {
     }
   }, [sidebarWidth])
 
+  // Persist the theme choice, follow the OS while set to System, and reflect the
+  // result on <html data-theme> so the CSS token override applies.
+  useEffect(() => {
+    try {
+      localStorage.setItem('neo.theme', theme)
+    } catch {
+      // Storage unavailable.
+    }
+  }, [theme])
+
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-color-scheme: dark)')
+    const sync = (event) => setSystemDark(event.matches)
+    setSystemDark(query.matches)
+    query.addEventListener('change', sync)
+    return () => query.removeEventListener('change', sync)
+  }, [])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme
+  }, [resolvedTheme])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('neo.panel.width', String(panelWidth))
+    } catch {
+      // Storage unavailable.
+    }
+  }, [panelWidth])
+
   function applyAiConfig(config) {
     const providers = config.providers?.length ? config.providers : DEFAULT_PROVIDERS
     setAiConfig({ ...config, providers })
-    const selected = providers.find((p) => p.id === (config.provider || 'ollama'))
-    setAiDraft({
-      provider: config.provider || 'ollama',
-      baseUrl: config.baseUrl,
-      model: config.model,
-      apiKey: '',
-      fallbackModels: Array.isArray(config.fallbackModels)
-        ? config.fallbackModels.join(', ')
-        : (selected?.defaultFallbackModels?.join(', ') || ''),
-    })
   }
 
   useEffect(() => {
@@ -851,7 +892,6 @@ export default function App() {
     })
     setActiveChatId(chatId)
     setInput('')
-    setModelOpen(false)
     // Preview stays off for plain chat — it only turns on once the assistant
     // actually starts using the browser.
     setPreviewOn(false)
@@ -948,7 +988,6 @@ export default function App() {
     setActiveChatId(id)
     setEditingId(null)
     setInput('')
-    setModelOpen(false)
     // On large screens the sidebar is a persistent column — keep it open when
     // switching chats. On small screens it overlays the chat, so close it to
     // reveal the selected conversation.
@@ -960,16 +999,21 @@ export default function App() {
     setActiveChatId(null)
     setInput('')
     setEditingId(null)
-    setModelOpen(false)
     inputRef.current?.focus()
   }
 
-  function deleteChat(id) {
-    if (activeRun?.chatId === id) {
+  function requestDeleteChat(chat) {
+    if (activeRun?.chatId === chat.id) {
       window.alert('Stop the active command before deleting this chat.')
       return
     }
-    if (!window.confirm('Delete this chat from this browser?')) return
+    setPendingDeleteId(chat.id)
+  }
+
+  function confirmDeleteChat() {
+    const id = pendingDeleteId
+    setPendingDeleteId(null)
+    if (!id) return
     setChats((prev) => prev.filter((chat) => chat.id !== id))
     if (activeChatId === id) setActiveChatId(null)
     if (editingId === id) setEditingId(null)
@@ -1013,79 +1057,36 @@ export default function App() {
     setResizing(false)
   }
 
-  function changeAiProvider(nextProvider) {
-    const meta = (aiConfig.providers || []).find((p) => p.id === nextProvider)
-    setAiDraft({
-      provider: nextProvider,
-      baseUrl: meta?.defaultBaseUrl || '',
-      model: meta?.defaultModel || '',
-      apiKey: '',
-      fallbackModels: meta?.defaultFallbackModels?.join(', ') || '',
-    })
-    setAiModels([])
-    setAiTest('')
+  // The live panel sits on the right, so dragging left widens it.
+  function startPanelResize(event) {
+    event.preventDefault()
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Some browsers/tests don't allow pointer capture; drag still works.
+    }
+    panelResizeStartRef.current = { x: event.clientX, width: panelWidth }
+    setPanelResizing(true)
   }
 
-  async function saveAiSettings(extra = {}) {
-    try {
-      const payload = {
-        provider: aiDraft.provider,
-        baseUrl: aiDraft.baseUrl,
-        model: aiDraft.model,
-        ...extra,
-      }
-      if (aiDraft.provider === 'crowllm') {
-        payload.fallbackModels = String(aiDraft.fallbackModels || '')
-          .split(',')
-          .map((m) => m.trim())
-          .filter(Boolean)
-      }
-      if (aiDraft.apiKey.trim()) payload.apiKey = aiDraft.apiKey.trim()
-      const config = await (await fetch('/api/ai/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })).json()
-      if (config.baseUrl) {
-        applyAiConfig(config)
-        setAiTest('Saved.')
-        return true
-      }
-      setAiTest(config.error || 'Could not save settings.')
-      return false
-    } catch {
-      setAiTest('Could not reach the Neo server.')
-      return false
-    }
+  function movePanelResize(event) {
+    if (!panelResizing) return
+    const { x, width } = panelResizeStartRef.current
+    setPanelWidth(Math.min(900, Math.max(320, width + x - event.clientX)))
   }
 
-  async function testAi() {
-    setTesting(true)
-    setAiTest('Connecting…')
-    try {
-      const payload = {
-        provider: aiDraft.provider,
-        baseUrl: aiDraft.baseUrl,
-        model: aiDraft.model,
-      }
-      if (aiDraft.apiKey.trim()) payload.apiKey = aiDraft.apiKey.trim()
-      const result = await (await fetch('/api/ai/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })).json()
-      if (result.ok) {
-        setAiModels(result.models || [])
-        setAiTest(`Connected. Models: ${(result.models || []).slice(0, 6).join(', ') || 'none found'}`)
-      } else {
-        setAiModels([])
-        setAiTest(`Error: ${result.error || 'Could not connect.'}`)
-      }
-    } catch {
-      setAiTest('Could not reach the Neo server.')
-    } finally {
-      setTesting(false)
-    }
+  function endPanelResize() {
+    setPanelResizing(false)
+  }
+
+  function nudgePanelWidth(event) {
+    const step = event.shiftKey ? 64 : 16
+    if (event.key === 'ArrowLeft') setPanelWidth((w) => Math.min(900, w + step))
+    else if (event.key === 'ArrowRight') setPanelWidth((w) => Math.max(320, w - step))
+    else if (event.key === 'Home') setPanelWidth(320)
+    else if (event.key === 'End') setPanelWidth(900)
+    else return
+    event.preventDefault()
   }
 
   async function stopRun() {
@@ -1258,9 +1259,6 @@ export default function App() {
     .map((name) => ({ name, items: visibleChats.filter((chat) => chatGroup(chat) === name) }))
     .filter((group) => group.items.length > 0)
 
-  const fieldClass =
-    'mt-1 w-full rounded-lg border border-line-strong bg-canvas px-2.5 py-2 text-[13px] text-ink outline-none placeholder:text-muted focus:border-action'
-
   const composer = (
     <div className="relative rounded-2xl border border-line-strong bg-card shadow-card transition-colors focus-within:border-action">
       <label htmlFor="neo-command" className="sr-only">
@@ -1313,160 +1311,7 @@ export default function App() {
             onChange={setExecutionMode}
             disabled={Boolean(activeRun)}
           />
-
-          <div className="relative min-w-0">
-            <button
-              type="button"
-              onClick={() => setModelOpen((open) => !open)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && modelOpen) setModelOpen(false)
-              }}
-              aria-expanded={modelOpen}
-              disabled={Boolean(activeRun)}
-              aria-label="Selected AI model"
-              title="Change AI model"
-              className="inline-flex h-11 max-w-full items-center gap-3 rounded-lg border border-line bg-card px-3 text-[14px] font-medium text-ink transition-colors hover:border-line-strong disabled:opacity-40 sm:h-9"
-            >
-              <span className="max-w-[180px] truncate">{aiConfig.model}</span>
-              <Icon
-                name="chevronDown"
-                className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform ${
-                  modelOpen ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-
-            {modelOpen && (() => {
-              const providers = aiConfig.providers?.length ? aiConfig.providers : DEFAULT_PROVIDERS
-              const selectedMeta =
-                providers.find((p) => p.id === aiDraft.provider) || providers[0]
-              const keyPlaceholder = selectedMeta?.hasApiKey
-                ? selectedMeta.apiKeySource === 'env'
-                  ? 'Using env var (override…)'
-                  : 'Saved (enter to replace)'
-                : selectedMeta?.requiresApiKey
-                  ? 'Paste API key'
-                  : 'Optional for local servers'
-              return (
-                <>
-                  <div className="fixed inset-0 z-10" onClick={() => setModelOpen(false)} />
-                  <div className="absolute bottom-full left-0 z-20 mb-2 w-72 rounded-xl border border-line-strong bg-card p-4 shadow-lg sm:w-80">
-                    <p className="mb-3 text-[14px] font-semibold text-ink">AI provider</p>
-                    <label className="mb-3 block text-[12px] text-muted">
-                      Provider
-                      <select
-                        value={aiDraft.provider}
-                        onChange={(event) => changeAiProvider(event.target.value)}
-                        className={fieldClass}
-                      >
-                        {providers.map((p) => (
-                          <option key={p.id} value={p.id}>{p.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="mb-3 block text-[12px] text-muted">
-                      Base URL
-                      <input
-                        value={aiDraft.baseUrl}
-                        onChange={(event) => {
-                          setAiDraft((draft) => ({ ...draft, baseUrl: event.target.value }))
-                          setAiTest('')
-                        }}
-                        spellCheck={false}
-                        className={fieldClass}
-                      />
-                    </label>
-                    <label className="mb-3 block text-[12px] text-muted">
-                      Model
-                      <input
-                        list="neo-ai-models"
-                        value={aiDraft.model}
-                        onChange={(event) => {
-                          setAiDraft((draft) => ({ ...draft, model: event.target.value }))
-                          setAiTest('')
-                        }}
-                        spellCheck={false}
-                        className={fieldClass}
-                      />
-                      {aiModels.length > 0 && (
-                        <datalist id="neo-ai-models">
-                          {aiModels.map((m) => <option key={m} value={m} />)}
-                        </datalist>
-                      )}
-                    </label>
-                    {aiDraft.provider === 'crowllm' && (
-                      <label className="mb-3 block text-[12px] text-muted">
-                        Fallback models
-                        <input
-                          value={aiDraft.fallbackModels}
-                          onChange={(event) => {
-                            setAiDraft((draft) => ({ ...draft, fallbackModels: event.target.value }))
-                            setAiTest('')
-                          }}
-                          placeholder="glm-4.7-flash:free"
-                          title="Comma-separated free models tried, in order, when the main model is rate-limited (HTTP 429)."
-                          spellCheck={false}
-                          className={fieldClass}
-                        />
-                      </label>
-                    )}
-                    {aiDraft.provider !== 'ollama' && (
-                      <label className="block text-[12px] text-muted">
-                        <span className="flex items-center justify-between">
-                          <span>API key</span>
-                          {selectedMeta?.apiKeySource === 'config' && (
-                            <button
-                              type="button"
-                              onClick={() => saveAiSettings({ apiKey: '', clearApiKey: true })}
-                              className="text-[12px] text-muted hover:text-ink"
-                            >
-                              Clear
-                            </button>
-                          )}
-                        </span>
-                        <input
-                          type="password"
-                          value={aiDraft.apiKey}
-                          onChange={(event) => {
-                            setAiDraft((draft) => ({ ...draft, apiKey: event.target.value }))
-                            setAiTest('')
-                          }}
-                          placeholder={keyPlaceholder}
-                          autoComplete="off"
-                          spellCheck={false}
-                          className={fieldClass}
-                        />
-                      </label>
-                    )}
-                    <div className="mt-4 flex gap-2">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (await saveAiSettings()) setModelOpen(false)
-                        }}
-                        className="rounded-lg bg-action px-4 py-2 text-[13px] font-medium text-on-accent hover:bg-action-hover"
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        onClick={testAi}
-                        disabled={testing}
-                        className="rounded-lg border border-line-strong px-4 py-2 text-[13px] font-medium text-ink hover:bg-selected disabled:opacity-50"
-                      >
-                        {testing ? 'Testing…' : 'Test'}
-                      </button>
-                    </div>
-                    {aiTest && (
-                      <p className="mt-3 break-words text-[12px] leading-5 text-muted">
-                        {aiTest}
-                      </p>
-                    )}
-                  </div>
-                </>
-              )
-            })()}
-          </div>
+          <span className="max-w-[180px] truncate text-[13px] text-muted" title={aiConfig.model}>{aiConfig.model}</span>
         </div>
 
         {activeRun ? (
@@ -1502,7 +1347,6 @@ export default function App() {
         resizing ? 'select-none' : ''
       }`}
     >
-      <div aria-hidden="true" className="ink-frame hidden lg:block" />
       {sidebarOpen && (
         <>
           <div
@@ -1514,12 +1358,8 @@ export default function App() {
             style={{ width: sidebarWidth }}
           >
             <div className="flex h-[70px] shrink-0 items-center gap-3 border-b border-line px-5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-action text-on-accent">
-                <Icon name="layers" className="h-5 w-5" />
-              </span>
-              <span className="text-[18px] font-bold">NEO</span>
-              <span className="rounded bg-selected px-2 py-0.5 font-mono text-[12px] font-semibold text-action">
-                AGENT
+              <span className="inline-flex items-center rounded-md bg-sumi px-2.5 py-1.5">
+                <img src="/neo-logo.svg" alt="NEO" className="h-5 w-auto object-contain" />
               </span>
               <button
                 type="button"
@@ -1639,7 +1479,7 @@ export default function App() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => deleteChat(chat.id)}
+                                  onClick={() => requestDeleteChat(chat)}
                                   title="Delete chat"
                                   aria-label="Delete chat"
                                   className="rounded-md p-1.5 text-muted hover:bg-card hover:text-danger"
@@ -1678,12 +1518,11 @@ export default function App() {
               </button>
               <button
                 type="button"
-                disabled={Boolean(activeRun)}
                 onClick={() => {
                   if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
-                  setModelOpen(true)
+                  setSettingsOpen(true)
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[14px] text-ink hover:bg-selected disabled:opacity-40"
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[14px] text-ink hover:bg-selected"
               >
                 <Icon name="settings" />
                 Settings
@@ -1726,10 +1565,8 @@ export default function App() {
                 {activeChat?.title || 'New task'}
               </h1>
               <span
-                className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-0.5 text-[13px] font-medium ${
-                  connected
-                    ? 'border-success/40 bg-success/15 text-success-ink'
-                    : 'border-line-strong bg-card text-muted'
+                className={`inline-flex shrink-0 items-center gap-2 rounded-full border border-line-strong bg-card px-2.5 py-0.5 text-[13px] font-medium ${
+                  connected ? 'text-ink' : 'text-muted'
                 }`}
               >
                 <span
@@ -1740,7 +1577,21 @@ export default function App() {
             </div>
             {runControls && (
               <div className="flex flex-wrap items-center gap-2 text-[13px]">
-                <span className="rounded-md border border-running-ink/20 bg-running px-2.5 py-1 font-mono text-running-ink">
+                <span
+                  className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 font-mono text-[12px] font-medium ${
+                    runControls.approval
+                      ? 'border-warning/60 bg-warning-tint text-warning-ink'
+                      : 'border-line-strong bg-card text-ink'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      runControls.approval || runControls.paused
+                        ? 'bg-warning'
+                        : 'animate-pulse bg-action'
+                    }`}
+                  />
                   {runControls.approval
                     ? 'Waiting for approval'
                     : runControls.paused
@@ -1830,6 +1681,28 @@ export default function App() {
         )}
       </main>
 
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        onThemeChange={setTheme}
+        resolvedTheme={resolvedTheme}
+        sidebarWidth={sidebarWidth}
+        executionMode={executionMode}
+        modelName={aiConfig.model}
+        connected={connected}
+        onResetLayout={() => {
+          setSidebarWidth(288)
+          setPanelWidth(420)
+        }}
+      />
+
+      <ConfirmDeleteChat
+        chat={chats.find((chat) => chat.id === pendingDeleteId) || null}
+        onCancel={() => setPendingDeleteId(null)}
+        onConfirm={confirmDeleteChat}
+      />
+
       <TaskHistory
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
@@ -1849,8 +1722,25 @@ export default function App() {
           />
           <aside
             aria-label="Live browser"
-            className="fixed inset-y-0 right-0 z-40 flex w-[320px] max-w-[90vw] 2xl:w-[400px] paper-grain shrink-0 flex-col border-l border-line bg-panel xl:relative"
+            className={`fixed inset-y-0 right-0 z-40 flex max-w-[90vw] paper-grain shrink-0 flex-col bg-panel xl:relative ${panelResizing ? 'select-none' : ''}`}
+            style={{ width: panelWidth }}
           >
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize live browser panel"
+              aria-valuemin={320}
+              aria-valuemax={900}
+              aria-valuenow={panelWidth}
+              tabIndex={0}
+              title="Drag or use arrow keys to resize"
+              onPointerDown={startPanelResize}
+              onPointerMove={movePanelResize}
+              onPointerUp={endPanelResize}
+              onLostPointerCapture={endPanelResize}
+              onKeyDown={nudgePanelWidth}
+              className={`absolute left-0 top-0 z-20 h-full w-2 -translate-x-1/2 cursor-col-resize touch-none transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${panelResizing ? 'bg-action/40' : 'bg-transparent hover:bg-action/20'}`}
+            />
             <div className="flex h-[70px] shrink-0 items-center gap-2.5 border-b border-line px-5">
               <span
                 className={`h-2.5 w-2.5 rounded-full ${

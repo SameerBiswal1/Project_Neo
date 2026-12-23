@@ -51,6 +51,42 @@
     --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.17 0 0 0 0 0.15 0 0 0 0 0.14 0 0 0 0.09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
+  /* Dark theme placeholder. The palette is not designed yet, that prompt is
+     still to come. These values only keep the UI legible so choosing Dark does
+     not produce white panels. Replace this block when the dark direction lands. */
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --color-canvas: #16130f;
+    --color-panel: #1c1815;
+    --color-card: #24201b;
+    --color-line: #3a332b;
+    --color-line-strong: rgb(245 239 224 / 0.28);
+    --color-sumi: #0e0c0a;
+
+    --color-ink: #efe7d4;
+    --color-muted: #a79c8c;
+    --color-on-accent: #16130f;
+
+    --color-cta: #e2725a;
+    --color-cta-hover: #ef8770;
+    --color-bubble: #3b5f8a;
+    --color-selected: #332c25;
+    --color-action: #8aa7d0;
+    --color-action-hover: #a2bce0;
+
+    --color-success: #6fa88a;
+    --color-success-ink: #a8d4bb;
+    --color-running: #2c2839;
+    --color-running-ink: #b9b2cc;
+    --color-warning: #e0b062;
+    --color-warning-ink: #f0cf95;
+    --color-warning-tint: #3a2f1c;
+    --color-danger: #e07a63;
+    --color-danger-tint: #3a211b;
+
+    --paper-grain: none;
+  }
+
   body {
     background: var(--color-panel);
     color: var(--color-ink);

@@ -12,3 +12,4 @@ bench_*.js
 Project_Neo.txt
 NEO_UI.txt
 my-project/src/*.backup
+.agents/

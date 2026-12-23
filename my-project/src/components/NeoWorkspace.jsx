@@ -243,6 +243,303 @@ export function ModeSelector({ value, onChange, disabled }) {
   )
 }
 
+const THEME_OPTIONS = [
+  { value: 'light', label: 'Light', hint: 'Washi paper' },
+  { value: 'dark', label: 'Dark', hint: 'Coming soon' },
+  { value: 'system', label: 'System', hint: 'Follows your OS' },
+]
+
+function SettingRow({ label, hint, children }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3 py-3.5 [&+&]:border-t [&+&]:border-line">
+      <div className="min-w-0 flex-1">
+        <p className="text-[13.5px] font-medium text-ink">{label}</p>
+        {hint && <p className="mt-0.5 text-[12.5px] leading-5 text-muted">{hint}</p>}
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  )
+}
+
+function SettingSection({ title, description, children }) {
+  return (
+    <section className="rounded-xl border border-line bg-card px-4 py-1 sm:px-5">
+      <header className="border-b border-line py-3">
+        <h3 className="text-[13px] font-semibold uppercase tracking-wider text-muted">
+          {title}
+        </h3>
+        {description && (
+          <p className="mt-1 text-[12.5px] leading-5 text-muted">{description}</p>
+        )}
+      </header>
+      {children}
+    </section>
+  )
+}
+
+export function SettingsDialog({
+  open,
+  onClose,
+  theme,
+  onThemeChange,
+  resolvedTheme,
+  sidebarWidth,
+  onResetLayout,
+  executionMode,
+  modelName,
+  connected,
+}) {
+  const dialogRef = useRef(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+
+    if (!dialog) return
+
+    if (!open) {
+      if (dialog.open) dialog.close()
+      return
+    }
+
+    if (!dialog.open) dialog.showModal()
+  }, [open])
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="m-auto w-[min(640px,calc(100vw-24px))] rounded-2xl border border-line bg-panel p-0 text-ink shadow-xl backdrop:bg-sumi/40"
+      aria-labelledby="neo-settings-title"
+      onCancel={(event) => {
+        event.preventDefault()
+        onClose()
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose()
+        }
+      }}
+    >
+      <div className="flex max-h-[85vh] flex-col">
+        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
+          <h2 id="neo-settings-title" className="text-[16px] font-semibold text-ink">
+            Settings
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close settings"
+            className="rounded-lg p-2 text-muted hover:bg-selected hover:text-ink"
+          >
+            <span aria-hidden="true" className="block text-[18px] leading-none">
+              ×
+            </span>
+          </button>
+        </div>
+
+        <div className="space-y-4 overflow-y-auto px-5 py-4">
+          <SettingSection
+            title="Appearance"
+            description="Pick a theme, or let Neo follow your system setting."
+          >
+            <fieldset className="py-3.5">
+              <legend className="sr-only">Theme</legend>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {THEME_OPTIONS.map((option) => {
+                  const selected = theme === option.value
+                  const unavailable = option.value === 'dark'
+                  return (
+                    <label
+                      key={option.value}
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors ${
+                        selected
+                          ? 'border-action bg-selected'
+                          : 'border-line hover:border-line-strong'
+                      } ${unavailable && !selected ? 'opacity-60' : ''}`}
+                    >
+                      <input
+                        type="radio"
+                        name="neo-theme"
+                        value={option.value}
+                        checked={selected}
+                        onChange={() => onThemeChange(option.value)}
+                        className="mt-0.5 h-3.5 w-3.5 accent-[var(--color-action)]"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-[13px] font-medium text-ink">
+                          {option.label}
+                        </span>
+                        <span className="block text-[12px] text-muted">
+                          {option.hint}
+                        </span>
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+              <p className="mt-3 text-[12.5px] leading-5 text-muted">
+                Currently showing the{' '}
+                <span className="font-medium text-ink">{resolvedTheme}</span> theme.
+              </p>
+            </fieldset>
+          </SettingSection>
+
+          <SettingSection
+            title="Workspace"
+            description="How the task runs and how much of it you can see."
+          >
+            <SettingRow
+              label="Default mode"
+              hint="Chat answers questions. Agent drives the browser. Rules uses the plain command parser."
+            >
+              <span className="rounded-md border border-line bg-canvas px-2.5 py-1 text-[12.5px] font-medium text-ink">
+                {executionMode === 'chat'
+                  ? 'Chat'
+                  : executionMode === 'task'
+                    ? 'Agent'
+                    : 'Rules'}
+              </span>
+            </SettingRow>
+            <SettingRow label="Sidebar width" hint="Set by dragging the sidebar edge, not here.">
+              <span className="tabular-nums text-[12.5px] text-ink">{sidebarWidth}px</span>
+            </SettingRow>
+            <SettingRow label="Reset panel sizes" hint="Puts the sidebar and live panel back to their defaults.">
+              <button
+                type="button"
+                onClick={onResetLayout}
+                className="rounded-lg border border-line-strong px-3 py-1.5 text-[12.5px] font-medium text-ink hover:bg-selected"
+              >
+                Reset
+              </button>
+            </SettingRow>
+          </SettingSection>
+
+          <SettingSection title="Connection">
+            <SettingRow
+              label="Assistant model"
+              hint="Configured on the server in neo-ai-config.json."
+            >
+              <span className="max-w-[200px] truncate font-mono text-[12px] text-ink" title={modelName}>
+                {modelName || 'not set'}
+              </span>
+            </SettingRow>
+            <SettingRow label="Neo server" hint="Status of the local server on port 3001.">
+              <span className="inline-flex items-center gap-2 text-[12.5px] text-ink">
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 rounded-full ${connected ? 'bg-success' : 'bg-danger'}`}
+                />
+                {connected ? 'Connected' : 'Offline'}
+              </span>
+            </SettingRow>
+          </SettingSection>
+
+          <SettingSection title="Data">
+            <SettingRow
+              label="Chat history"
+              hint="Stored in this browser only. Deleting a chat removes it from this device."
+            >
+              <span className="text-[12.5px] text-muted">Local</span>
+            </SettingRow>
+          </SettingSection>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3.5">
+          <p className="text-[12px] text-muted">Changes are saved as you go.</p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg bg-action px-4 py-2 text-[13px] font-semibold text-on-accent hover:bg-action-hover"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </dialog>
+  )
+}
+
+export function ConfirmDeleteChat({
+  chat,
+  onCancel,
+  onConfirm,
+}) {
+  const dialogRef = useRef(null)
+  const confirmRef = useRef(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+
+    if (!dialog) return
+
+    if (!chat) {
+      if (dialog.open) dialog.close()
+      return
+    }
+
+    if (!dialog.open) dialog.showModal()
+
+    const previous = document.activeElement
+    confirmRef.current?.focus()
+
+    return () => {
+      if (previous instanceof HTMLElement) previous.focus()
+    }
+  }, [chat])
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="m-auto w-[min(420px,calc(100vw-24px))] rounded-2xl border border-line bg-panel p-0 text-ink shadow-xl backdrop:bg-sumi/40"
+      aria-labelledby="neo-delete-title"
+      aria-describedby="neo-delete-body"
+      onCancel={(event) => {
+        event.preventDefault()
+        onCancel()
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          onCancel()
+        }
+      }}
+    >
+      <div className="px-5 py-4">
+        <h2
+          id="neo-delete-title"
+          className="text-[15px] font-semibold text-ink"
+        >
+          Delete this chat?
+        </h2>
+        <p
+          id="neo-delete-body"
+          className="mt-2 text-[13px] leading-relaxed text-muted"
+        >
+          <span className="font-medium text-ink">
+            {(chat?.title || 'This chat').slice(0, 60)}
+          </span>{' '}
+          and its messages are removed from this browser. This cannot be undone.
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg border border-line px-3.5 py-2 text-[13px] font-semibold text-ink hover:bg-selected"
+          >
+            Keep chat
+          </button>
+          <button
+            ref={confirmRef}
+            type="button"
+            onClick={onConfirm}
+            className="rounded-lg bg-danger px-3.5 py-2 text-[13px] font-semibold text-on-accent hover:opacity-90"
+          >
+            Delete chat
+          </button>
+        </div>
+      </div>
+    </dialog>
+  )
+}
+
 export function TaskHistory({
   open,
   onClose,
