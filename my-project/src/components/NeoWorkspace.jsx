@@ -23,6 +23,14 @@ const paths = {
   ),
 }
 
+const MODE_LABELS = { chat: 'Chat', task: 'Agent', rules: 'Rules' }
+
+const STATUS_STYLES = {
+  completed: 'bg-emerald-50 text-emerald-800',
+  failed: 'bg-red-50 text-red-800',
+  cancelled: 'bg-amber-50 text-amber-800',
+}
+
 function WorkspaceIcon({ name, size = 18 }) {
   return (
     <svg
@@ -222,11 +230,11 @@ export function WorkspaceHeader({
 export function ModeSelector({ value, onChange, disabled }) {
   return (
     <select
-      className="neo-mode-selector"
       aria-label="Execution mode"
       value={value}
       disabled={disabled}
       onChange={(event) => onChange(event.target.value)}
+      className="h-11 shrink-0 rounded-lg border border-neutral-200 bg-white px-2 text-[14px] font-medium text-neutral-800 transition-colors hover:border-neutral-400 disabled:opacity-40 sm:h-9"
     >
       <option value="chat">Chat</option>
       <option value="task">Agent</option>
@@ -300,7 +308,7 @@ export function TaskHistory({
   return (
     <dialog
       ref={dialogRef}
-      className="neo-history-dialog"
+      className="m-auto w-[min(560px,calc(100vw-24px))] rounded-2xl border border-neutral-200 bg-white p-0 text-neutral-900 shadow-xl backdrop:bg-black/40"
       aria-labelledby="neo-history-title"
       onCancel={(event) => {
         event.preventDefault()
@@ -312,17 +320,16 @@ export function TaskHistory({
         }
       }}
     >
-      <div className="neo-history-content">
-
-        <div className="neo-history-header">
+      <div className="flex max-h-[80vh] flex-col">
+        <div className="flex items-start justify-between gap-3 border-b border-neutral-200 px-5 py-4">
           <div>
-            <h2 id="neo-history-title">Task history</h2>
-            <p>Recent commands recorded by the Neo server.</p>
+            <h2 id="neo-history-title" className="text-[16px] font-semibold">Task history</h2>
+            <p className="text-[13px] text-neutral-600">Recent commands recorded by the Neo server.</p>
           </div>
 
           <button
             type="button"
-            className="neo-close-button"
+            className="rounded-lg p-2 text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
             onClick={onClose}
             aria-label="Close task history"
           >
@@ -330,49 +337,41 @@ export function TaskHistory({
           </button>
         </div>
 
-        <div className="neo-history-list">
+        <div className="min-h-0 space-y-3 overflow-y-auto p-4">
           {loading && (
-            <p className="neo-empty-history">
-              Loading history…
-            </p>
+            <p className="py-8 text-center text-[13px] text-neutral-600">Loading history…</p>
           )}
 
           {!loading && error && (
-            <p className="neo-empty-history">{error}</p>
+            <p className="py-8 text-center text-[13px] text-red-700">{error}</p>
           )}
 
           {!loading && !error && history.length === 0 && (
-            <div className="neo-empty-history">
-              <WorkspaceIcon name="history" size={32} />
-              <p>No tasks yet.</p>
-            </div>
+            <p className="py-8 text-center text-[13px] text-neutral-600">No tasks yet.</p>
           )}
 
           {!loading && !error && history.map((task) => (
-            <article key={task.id} className="neo-history-item">
-
-              <div className="neo-history-meta">
-                <span className={`neo-task-badge ${task.status}`}>
+            <article key={task.id} className="rounded-xl border border-neutral-200 p-3">
+              <div className="flex flex-wrap items-center gap-2 text-[12px] text-neutral-600">
+                <span
+                  className={`rounded-md px-2 py-0.5 font-medium ${
+                    STATUS_STYLES[task.status] || 'bg-neutral-100 text-neutral-700'
+                  }`}
+                >
                   {task.status}
                 </span>
-
-                <span>{task.mode}</span>
-
+                <span>{MODE_LABELS[task.mode] || task.mode}</span>
                 <span>{formatDuration(task.durationMs)}</span>
               </div>
 
-              <h3>{task.command}</h3>
+              <h3 className="mt-2 break-words text-[14px] font-medium">{task.command}</h3>
 
               {task.error && (
-                <p className="neo-history-error">
-                  {task.error}
-                </p>
+                <p className="mt-1 break-words text-[12px] text-red-700">{task.error}</p>
               )}
 
-              <div className="neo-history-footer">
-                <time>
-                  {new Date(task.createdAt).toLocaleString()}
-                </time>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-neutral-500">
+                <time>{new Date(task.createdAt).toLocaleString()}</time>
 
                 <button
                   type="button"
@@ -381,6 +380,7 @@ export function TaskHistory({
                     onReuse(task.command, task.mode)
                     onClose()
                   }}
+                  className="inline-flex items-center gap-1 rounded-md border border-neutral-200 px-2.5 py-1 font-medium text-neutral-800 hover:bg-neutral-100 disabled:opacity-40"
                 >
                   Use command
                   <WorkspaceIcon name="arrow" size={13} />
@@ -389,7 +389,6 @@ export function TaskHistory({
             </article>
           ))}
         </div>
-
       </div>
     </dialog>
   )

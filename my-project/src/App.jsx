@@ -1,13 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
-import './App.css'
 
-import {
-  WelcomeScreen,
-  WorkspaceHeader,
-  ModeSelector,
-  TaskHistory,
-} from './components/NeoWorkspace'
+import { ModeSelector, TaskHistory } from './components/NeoWorkspace'
 
 const STORAGE_KEY = 'neo.chats.v1'
 
@@ -21,6 +15,12 @@ const DEFAULT_PROVIDERS = [
 ]
 
 const ICONS = {
+  history: (
+    <>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5M12 7v5l3 2" />
+    </>
+  ),
   edit: (
     <>
       <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
@@ -227,6 +227,62 @@ function patchMessage(chats, chatId, messageId, updater) {
   })
 }
 
+Object.assign(ICONS, {
+  layers: (
+    <>
+      <path d="m12 3 9 5-9 5-9-5z" />
+      <path d="m3 12 9 5 9-5" />
+      <path d="m3 16 9 5 9-5" />
+    </>
+  ),
+  collapse: <path d="M4 5v14M20 12H8m5-5-5 5 5 5" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-4-4" />
+    </>
+  ),
+  panel: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
+    </>
+  ),
+  external: (
+    <>
+      <path d="M14 4h6v6M20 4l-9 9" />
+      <path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" />
+    </>
+  ),
+  pause: <path d="M9 6v12M15 6v12" />,
+  play: <path d="M8 5v14l11-7z" />,
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5M12 8h.01" />
+    </>
+  ),
+})
+
+function hostOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
+
+function chatGroup(chat) {
+  if (chat.pinned) return 'Pinned'
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const yesterday = new Date(today)
+  yesterday.setDate(yesterday.getDate() - 1)
+  if (chat.updatedAt >= today.getTime()) return 'Today'
+  if (chat.updatedAt >= yesterday.getTime()) return 'Yesterday'
+  return 'Earlier'
+}
+
 function MessageRow({ message, controls = null }) {
   const [copied, setCopied] = useState(false)
 
@@ -240,7 +296,7 @@ function MessageRow({ message, controls = null }) {
   if (message.role === 'user') {
     return (
       <div className="group flex flex-col items-end gap-1.5">
-        <div className="neo-user-message max-w-[85%] whitespace-pre-wrap break-words rounded-3xl bg-neutral-800 px-4 py-2.5 text-[15px] leading-6 text-neutral-100">
+        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-neutral-900 px-5 py-3 text-[16px] leading-6 text-white">
           {message.text}
         </div>
         <button
@@ -248,7 +304,7 @@ function MessageRow({ message, controls = null }) {
           onClick={copyText}
           aria-label="Copy command"
           title="Copy command"
-          className="inline-flex items-center gap-1.5 px-1 text-[11px] text-neutral-500 opacity-0 transition hover:text-neutral-200 focus:opacity-100 group-hover:opacity-100"
+          className="inline-flex items-center gap-1.5 px-1 text-[11px] text-neutral-500 opacity-0 transition hover:text-neutral-900 focus:opacity-100 group-hover:opacity-100"
         >
           <Icon name={copied ? 'check' : 'copy'} className="h-3.5 w-3.5" />
           {copied ? 'Copied' : 'Copy'}
@@ -258,217 +314,226 @@ function MessageRow({ message, controls = null }) {
   }
 
   const steps = message.steps || []
+  const timeline = message.timeline || []
+  const hasLogs = timeline.some((event) => event.type !== 'done')
+  const isDone = (index) =>
+    index < message.completed || (message.running && index < message.currentIndex)
+  const isFailed = (label) => String(label).endsWith('— failed')
+  const doneCount = steps.filter((label, index) => isDone(index) && !isFailed(label)).length
+  const allDone = steps.length > 0 && doneCount === steps.length && !message.error
+  const hasReply =
+    message.answer || message.error || message.screenshot || message.content || message.url
 
   return (
-    <div className="flex gap-3">
-      <div className="neo-assistant-avatar mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-neutral-800 via-neutral-900 to-black ring-1 ring-white/15">
-        <svg viewBox="0 0 24 24" className="h-4 w-4 text-white" fill="none" aria-hidden="true">
-          <ellipse cx="12" cy="12" rx="9" ry="4.2" transform="rotate(-32 12 12)" stroke="currentColor" strokeOpacity="0.45" strokeWidth="1.4" />
-          <path d="M12 7.2 15.2 12 12 16.8 8.8 12Z" fill="currentColor" className={message.running ? 'animate-pulse' : ''} />
-          <circle cx="19.3" cy="7.4" r="1.4" fill="currentColor" />
-        </svg>
-      </div>
-      <div className="min-w-0 flex-1 space-y-3">
-        {steps.length > 0 && (
-          <ol className="space-y-2">
-            {steps.map((label, index) => {
-              const done = index < message.completed
-              const active = message.running && index === message.currentIndex
-              return (
-                <li key={index} className="flex items-center gap-2.5 text-[13px]">
-                  {done ? (
-                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-black">
-                      <Icon name="check" className="h-2.5 w-2.5" />
-                    </span>
-                  ) : active ? (
-                    <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-                      <span className="h-3 w-3 animate-spin rounded-full border-2 border-neutral-700 border-t-white" />
-                    </span>
+    <div className="space-y-6">
+      {(steps.length > 0 || hasLogs) && (
+        <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50">
+          {steps.length > 0 && (
+            <>
+              <div className="flex items-center gap-2.5 border-b border-neutral-200 px-5 py-3">
+                <span
+                  className={`flex h-5 w-5 items-center justify-center rounded-full ${
+                    allDone
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : message.running
+                        ? 'bg-indigo-100 text-indigo-600'
+                        : 'bg-amber-100 text-amber-700'
+                  }`}
+                >
+                  {allDone || message.running ? (
+                    <Icon name={allDone ? 'check' : 'play'} className="h-3 w-3" />
                   ) : (
-                    <span className="h-4 w-4 shrink-0 rounded-full border border-neutral-700" />
+                    <span className="text-[12px] font-bold">!</span>
                   )}
-                  <span className={done ? 'text-neutral-300' : active ? 'text-white' : 'text-neutral-600'}>
-                    {label}
-                  </span>
-                </li>
-              )
-            })}
-          </ol>
-        )}
-
-        {message.running && steps.length === 0 && (
-          <p className="flex items-center gap-2.5 text-[13px] text-neutral-400">
-            <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-neutral-700 border-t-white" />
-            Running command…
-          </p>
-        )}
-
-        {message.paused && message.running && (
-          <p className="text-[13px] text-neutral-400">Paused — the agent stops between steps until resumed.</p>
-        )}
-
-        {controls?.running && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={controls.paused ? controls.onResume : controls.onPause}
-              className="rounded-lg border border-neutral-800 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-600 hover:text-white"
-            >
-              {controls.paused ? 'Resume' : 'Pause'}
-            </button>
-            <button
-              type="button"
-              onClick={controls.onStop}
-              disabled={controls.stopping}
-              className="rounded-lg border border-neutral-800 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-600 hover:text-white disabled:opacity-50"
-            >
-              {controls.stopping ? 'Stopping…' : 'Stop'}
-            </button>
-            <button
-              type="button"
-              onClick={controls.onTogglePreview}
-              className={`rounded-lg border px-3 py-1.5 text-[12px] transition ${
-                controls.previewOn
-                  ? 'border-neutral-500 bg-neutral-800 text-white'
-                  : 'border-neutral-800 text-neutral-300 hover:border-neutral-600 hover:text-white'
-              }`}
-            >
-              {controls.previewOn ? 'Hide preview' : 'Live preview'}
-            </button>
-          </div>
-        )}
-
-        {controls?.previewOn && (
-          <div className="neo-preview">
-            {controls.previewFrame || controls.previewUrl ? (
-              <div className="relative">
-                <img
-                  src={controls.previewFrame || controls.previewUrl}
-                  alt="Live browser preview"
-                  className="max-h-[420px] w-full object-contain object-top bg-black"
-                />
-                {controls.previewLive && (
-                  <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-white">
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" />
-                    Live
-                  </span>
-                )}
+                </span>
+                <h2 className="text-[15px] font-semibold text-neutral-900">
+                  Execution plan ({steps.length} {steps.length === 1 ? 'step' : 'steps'})
+                </h2>
+                <span className="ml-auto font-mono text-[12px] text-neutral-500">
+                  {doneCount}/{steps.length} done
+                </span>
               </div>
-            ) : (
-              <p className="px-3 py-4 text-[13px] text-neutral-500">
-                {controls.previewError || 'Connecting live preview…'}
-              </p>
-            )}
-          </div>
-        )}
+              <ol className="space-y-2 px-5 py-4">
+                {steps.map((label, index) => {
+                  const failed = isFailed(label)
+                  const done = isDone(index)
+                  const active = message.running && index === message.currentIndex
+                  return (
+                    <li key={index} className="flex items-start gap-3 text-[15px] leading-5">
+                      <span className="w-5 shrink-0 font-mono text-[13px] text-neutral-400">
+                        {index + 1}.
+                      </span>
+                      <span className="flex h-5 w-4 shrink-0 items-center justify-center">
+                        {failed ? (
+                          <span className="font-bold text-amber-600">!</span>
+                        ) : done ? (
+                          <Icon name="check" className="h-4 w-4 text-emerald-600" />
+                        ) : active ? (
+                          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
+                        ) : (
+                          <span className="h-3 w-3 rounded-full border border-neutral-300" />
+                        )}
+                      </span>
+                      <span
+                        className={`min-w-0 break-words ${
+                          done || active ? 'text-neutral-800' : 'text-neutral-500'
+                        }`}
+                      >
+                        {label}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ol>
+            </>
+          )}
 
-        {controls?.approval && (
-          <div className="neo-approval space-y-2 rounded-xl border border-neutral-600 bg-neutral-900/80 px-4 py-3">
-            <p className="text-[13px] font-medium text-white">
-              Confirmation needed: {controls.approval.label || 'sensitive action'}
+          {hasLogs && (
+            <details className={steps.length > 0 ? 'border-t border-neutral-200' : ''}>
+              <summary className="px-5 py-3 text-[13px] font-medium text-neutral-600 hover:text-neutral-900">
+                View technical logs
+              </summary>
+              <ul className="max-h-56 space-y-1 overflow-y-auto px-5 pb-4 font-mono">
+                {timeline.map((event, index) => (
+                  <li key={`${event.at}-${index}`} className="flex gap-3 text-[12px] leading-5">
+                    <span className="shrink-0 tabular-nums text-neutral-400">
+                      {formatTime(event.at)}
+                    </span>
+                    <span
+                      className={`min-w-0 break-words ${
+                        event.type === 'error' || event.status === 'error'
+                          ? 'text-red-700'
+                          : event.type === 'approval'
+                            ? 'text-amber-700'
+                            : 'text-neutral-600'
+                      }`}
+                    >
+                      {event.label}
+                      {event.error ? `: ${event.error}` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
+
+      {message.running && steps.length === 0 && !controls?.approval && (
+        <p className="flex items-center gap-2.5 text-[14px] text-neutral-600">
+          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
+          Running command…
+        </p>
+      )}
+
+      {message.paused && message.running && (
+        <p className="text-[14px] text-neutral-600">
+          Paused. Neo waits between steps until you resume.
+        </p>
+      )}
+
+      {controls?.approval && (
+        <div className="space-y-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4">
+          <p className="text-[14px] font-semibold text-neutral-900">
+            Confirmation needed: {controls.approval.label || 'sensitive action'}
+          </p>
+          {controls.approval.action && (
+            <p className="break-all font-mono text-[12px] text-neutral-600">
+              {JSON.stringify(controls.approval.action)}
             </p>
-            {controls.approval.action && (
-              <p className="break-all text-[12px] text-neutral-500">
-                {JSON.stringify(controls.approval.action)}
+          )}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={controls.onApprove}
+              className="rounded-lg bg-neutral-900 px-4 py-2 text-[13px] font-medium text-white transition hover:bg-neutral-700"
+            >
+              Approve
+            </button>
+            <button
+              type="button"
+              onClick={controls.onDecline}
+              className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-[13px] font-medium text-neutral-800 transition hover:bg-neutral-100"
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      )}
+
+      {hasReply && (
+        <div className="flex gap-4">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-[13px] font-bold text-white">
+            N
+          </div>
+          <div className="min-w-0 flex-1 space-y-4 pt-1">
+            {message.answer && (
+              <p className="whitespace-pre-wrap break-words text-[16px] leading-7 text-neutral-800">
+                {message.answer}
               </p>
             )}
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={controls.onApprove}
-                className="rounded-lg bg-white px-3 py-1.5 text-[12px] font-medium text-black transition hover:bg-neutral-200"
-              >
-                Approve
-              </button>
-              <button
-                type="button"
-                onClick={controls.onDecline}
-                className="rounded-lg border border-neutral-700 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-500 hover:text-white"
-              >
-                Decline
-              </button>
-            </div>
-          </div>
-        )}
 
-        {/* Activity is only shown when the assistant actually used the browser. */}
-        {(message.timeline || []).some((event) => event.type !== 'done') && (
-          <div className="neo-activity rounded-xl border border-neutral-800 bg-neutral-950/70 px-3.5 py-2.5">
-            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Activity</p>
-            <ul className="max-h-56 space-y-1 overflow-y-auto">
-              {message.timeline.map((event, index) => (
-                <li key={`${event.at}-${index}`} className="flex gap-2.5 text-[12px] leading-5">
-                  <span className="shrink-0 tabular-nums text-neutral-600">{formatTime(event.at)}</span>
-                  <span
-                    className={
-                      event.type === 'error'
-                        ? 'text-neutral-400'
-                        : event.type === 'approval'
-                          ? 'text-white'
-                          : event.type === 'result'
-                            ? 'text-neutral-300'
-                            : 'text-neutral-500'
-                    }
-                  >
-                    {event.label}
+            {message.error && (
+              <p className="break-words rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[14px] text-red-800">
+                {message.error}
+              </p>
+            )}
+
+            {message.url && !message.error && (
+              <a
+                href={message.url}
+                target="_blank"
+                rel="noreferrer"
+                className="flex max-w-xl items-center gap-4 rounded-2xl border border-neutral-200 bg-white p-3 transition hover:border-neutral-400"
+              >
+                <span className="flex h-14 w-16 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                  <Icon name="globe" className="h-6 w-6" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-semibold text-neutral-900">
+                    {message.title || message.url}
                   </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {message.screenshot && (
-          <a
-            href={message.screenshot}
-            target="_blank"
-            rel="noreferrer"
-            className="block w-fit max-w-full overflow-hidden rounded-xl border border-neutral-800"
-          >
-            <img
-              src={message.screenshot}
-              alt="Screenshot requested by the command"
-              className="max-h-[420px] w-auto max-w-full object-contain"
-            />
-          </a>
-        )}
-
-        {message.url && !message.error && (
-          <a
-            href={message.url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex max-w-full items-center gap-2 rounded-full border border-neutral-800 px-3 py-1.5 text-xs text-neutral-400 transition hover:border-neutral-600 hover:text-neutral-200"
-          >
-            <Icon name="globe" className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{message.title || message.url}</span>
-          </a>
-        )}
-
-        {message.content && (
-          <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 px-3.5 py-2.5">
-            <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Page content</p>
-            <p className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-neutral-300">
-              {message.content}
-            </p>
-          </div>
-        )}
-
-        {message.answer && (
-          <div className="neo-answer">
-            {message.acted && (
-              <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Result</p>
+                  <span className="block truncate text-[13px] text-neutral-500">
+                    {hostOf(message.url)}
+                  </span>
+                </span>
+                <Icon name="external" className="mr-2 h-4 w-4 shrink-0 text-neutral-500" />
+              </a>
             )}
-            <p className="whitespace-pre-wrap break-words text-[14px] leading-6 text-neutral-200">{message.answer}</p>
+
+            {message.screenshot && (
+              <a
+                href={message.screenshot}
+                target="_blank"
+                rel="noreferrer"
+                className="block w-fit max-w-full overflow-hidden rounded-xl border border-neutral-200"
+              >
+                <img
+                  src={message.screenshot}
+                  alt="Screenshot requested by the command"
+                  className="max-h-[420px] w-auto max-w-full object-contain"
+                />
+              </a>
+            )}
+
+            {message.content && (!message.acted || !message.answer) && (
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3">
+                <p className="mb-1 text-[13px] font-semibold text-neutral-700">Page content</p>
+                <p className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-neutral-700">
+                  {message.content}
+                </p>
+              </div>
+            )}
+
             {message.links?.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2">
                 {message.links.map((link, index) => (
                   <a
                     key={`${link.href}-${index}`}
                     href={link.href}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-neutral-800 px-3 py-1.5 text-xs text-neutral-400 transition hover:border-neutral-600 hover:text-neutral-200"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs text-neutral-700 transition hover:border-neutral-400"
                   >
                     <Icon name="globe" className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{link.text || link.href}</span>
@@ -477,26 +542,19 @@ function MessageRow({ message, controls = null }) {
               </div>
             )}
           </div>
-        )}
-
-        {message.error && (
-          <p className="neo-message-error">
-            {message.error}
-          </p>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }
 
 export default function App() {
-  const [connected, setConnected] = useState(false)
-  const [historyOpen, setHistoryOpen] = useState(false)
-  const [executionMode, setExecutionMode] = useState('chat')
   const [chats, setChats] = useState(loadChats)
   const [activeChatId, setActiveChatId] = useState(null)
   const [input, setInput] = useState('')
   const [activeRun, setActiveRun] = useState(null)
+  const [executionMode, setExecutionMode] = useState('chat')
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(
     () => window.matchMedia('(min-width: 1024px)').matches
   )
@@ -532,6 +590,7 @@ export default function App() {
   const [previewOn, setPreviewOn] = useState(false)
   const [previewUrl, setPreviewUrl] = useState('')
   const [previewFrame, setPreviewFrame] = useState('')
+  const [previewPageUrl, setPreviewPageUrl] = useState('')
   const [previewLive, setPreviewLive] = useState(false)
   const [previewError, setPreviewError] = useState('')
   const inputRef = useRef(null)
@@ -595,10 +654,6 @@ export default function App() {
     })()
   }, [])
 
-  useEffect(() => {
-    if (!activeRun) setStopping(false)
-  }, [activeRun])
-
   useEffect(() => () => recognitionRef.current?.abort(), [])
 
   // Live updates over Socket.IO: steps, activity events, approval requests
@@ -609,12 +664,10 @@ export default function App() {
 
     socket.on('connect', () => {
       socketOkRef.current = true
-      setConnected(true)
       // Re-subscribe to the live preview after a (re)connect.
       if (previewIntentRef.current) socket.emit('neo:preview:start')
     })
     socket.on('disconnect', () => {
-      setConnected(false)
       socketOkRef.current = false
     })
 
@@ -650,13 +703,14 @@ export default function App() {
 
     // Live browser preview frames (CDP screencast of the task tab).
     socket.on('neo:frame', (frame) => {
-      if (!previewIntentRef.current || !frame?.data) return
+      if (!frame?.data || !previewIntentRef.current) return
       setPreviewFrame(`data:image/jpeg;base64,${frame.data}`)
+      setPreviewPageUrl(frame.url || '')
       setPreviewLive(true)
       setPreviewError('')
     })
     socket.on('neo:preview:status', (s) => {
-      setPreviewLive(Boolean(s?.active))
+      setPreviewLive(previewIntentRef.current && Boolean(s?.active))
     })
 
     return () => {
@@ -675,7 +729,6 @@ export default function App() {
     previewIntentRef.current = previewOn
     if (!previewOn) {
       socket?.emit('neo:preview:stop')
-      setPreviewLive(false)
       return undefined
     }
     if (!socket) return undefined
@@ -695,6 +748,7 @@ export default function App() {
     return () => {
       clearTimeout(fallback)
       socket.emit('neo:preview:stop')
+      setPreviewLive(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewOn])
@@ -777,6 +831,8 @@ export default function App() {
       links: [],
       mode: executionMode,
       acted: false,
+      executionCompleted: null,
+      stopped: false,
       timeline: [],
       paused: false,
       approval: null,
@@ -801,6 +857,7 @@ export default function App() {
     setPreviewOn(false)
     setPreviewUrl('')
     setPreviewFrame('')
+    setPreviewPageUrl('')
     setPreviewLive(false)
     setPreviewError('')
     progressSigRef.current = ''
@@ -824,11 +881,7 @@ export default function App() {
       const res = await fetch('/api/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          command: text,
-          mode: executionMode,
-          history,
-        }),
+        body: JSON.stringify({ command: text, mode: executionMode, history }),
       })
       let data
       try {
@@ -852,12 +905,8 @@ export default function App() {
           steps: finalSteps,
           timeline: data.timeline?.length ? data.timeline : message.timeline,
           currentIndex: -1,
-          completed: data.completed === false
-            ? 0
-            : finalSteps.length,
-          error: data.completed === false
-            ? 'The task did not complete.'
-            : '',
+          completed: finalSteps.length,
+          error: data.completed === false ? 'The task did not complete.' : '',
           title: data.title || '',
           url: data.url || '',
           screenshot: data.screenshot || null,
@@ -866,6 +915,8 @@ export default function App() {
           links: data.links || [],
           mode: data.mode || executionMode,
           acted: Boolean(data.acted),
+          executionCompleted: data.completed !== false,
+          stopped: false,
         }))
       )
     } catch (error) {
@@ -880,14 +931,16 @@ export default function App() {
           timeline: data?.timeline?.length ? data.timeline : message.timeline,
           currentIndex: -1,
           completed: Math.max(message.currentIndex, 0),
+          executionCompleted: false,
+          stopped: Boolean(data?.stopped),
           error: error.message || 'The command failed.',
         }))
       )
     } finally {
       setPreviewOn(false)
-      setPreviewFrame('')
       setPreviewLive(false)
       setActiveRun(null)
+      setStopping(false)
     }
   }
 
@@ -903,9 +956,7 @@ export default function App() {
   }
 
   function startNewChat() {
-    if (window.matchMedia('(max-width: 1023px)').matches) {
-      setSidebarOpen(false)
-    }
+    if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
     setActiveChatId(null)
     setInput('')
     setEditingId(null)
@@ -918,10 +969,7 @@ export default function App() {
       window.alert('Stop the active command before deleting this chat.')
       return
     }
-
-    if (!window.confirm('Delete this chat from this browser?')) {
-      return
-    }
+    if (!window.confirm('Delete this chat from this browser?')) return
     setChats((prev) => prev.filter((chat) => chat.id !== id))
     if (activeChatId === id) setActiveChatId(null)
     if (editingId === id) setEditingId(null)
@@ -1064,10 +1112,12 @@ export default function App() {
   async function togglePreview() {
     if (previewOn) {
       setPreviewOn(false)
+      setPreviewLive(false)
       return
     }
     setPreviewUrl('')
     setPreviewFrame('')
+    setPreviewPageUrl('')
     setPreviewLive(false)
     setPreviewError('')
     setPreviewOn(true)
@@ -1082,6 +1132,7 @@ export default function App() {
         previewOn,
         previewUrl,
         previewFrame,
+        previewPageUrl,
         previewLive,
         previewError,
         onPause: () => postJson('/api/pause'),
@@ -1145,15 +1196,77 @@ export default function App() {
     }
   }
 
+  const [connected, setConnected] = useState(false)
+  const [chatQuery, setChatQuery] = useState('')
+  const [previewChatId, setPreviewChatId] = useState(null)
+  const [panelOpen, setPanelOpen] = useState(
+    () => window.matchMedia('(min-width: 1280px)').matches
+  )
+
+  // Must stay below the socket effect, which creates socketRef.current.
+  useEffect(() => {
+    const socket = socketRef.current
+    if (!socket) return undefined
+    const up = () => setConnected(true)
+    const down = () => setConnected(false)
+    socket.on('connect', up)
+    socket.on('disconnect', down)
+    setConnected(socket.connected)
+    return () => {
+      socket.off('connect', up)
+      socket.off('disconnect', down)
+    }
+  }, [])
+
+  // Wait for a real step: the snapshot fallback would otherwise open a blank
+  // task tab during plain chat.
+  const runMessage = activeRun
+    ? chats
+        .find((chat) => chat.id === activeRun.chatId)
+        ?.messages.find((message) => message.id === activeRun.messageId)
+    : null
+  const browsing = Boolean(runMessage?.steps?.length)
+  const runChatId = activeRun?.chatId || null
+
+  useEffect(() => {
+    if (!panelOpen) {
+      setPreviewOn(false)
+    } else if (browsing) {
+      setPreviewChatId(runChatId)
+      setPreviewOn(true)
+    }
+  }, [panelOpen, browsing, runChatId])
+
+  const urls = (activeChat?.messages || [])
+    .flatMap((message) => [
+      ...(message.timeline || []).map((event) => event.url),
+      message.error ? '' : message.url,
+    ])
+    .filter((url) => url && url !== 'about:blank')
+  const currentUrl = urls[urls.length - 1] || ''
+  const visitedUrls = [...new Set([...urls].reverse())].slice(0, 6)
+  const previewSrc = previewChatId === activeChatId ? previewFrame || previewUrl : ''
+  // The frame knows which page it shows; timeline URLs only arrive after a step ends.
+  const liveUrl = previewSrc && previewPageUrl !== 'about:blank' ? previewPageUrl : ''
+  const pageUrl = liveUrl || currentUrl
+
+  const query = chatQuery.trim().toLowerCase()
+  const visibleChats = orderedChats.filter((chat) =>
+    (chat.title || '').toLowerCase().includes(query)
+  )
+  const chatGroups = ['Pinned', 'Today', 'Yesterday', 'Earlier']
+    .map((name) => ({ name, items: visibleChats.filter((chat) => chatGroup(chat) === name) }))
+    .filter((group) => group.items.length > 0)
+
+  const fieldClass =
+    'mt-1 w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-[13px] text-neutral-900 outline-none placeholder:text-neutral-500 focus:border-indigo-500'
+
   const composer = (
-    // One surface: input on top, controls in a footer row. Height comes from the
-    // textarea alone (see the auto-grow effect), so there is no dead space and
-    // the bar does not jump on the first keystroke.
-    <div className="neo-composer group relative rounded-2xl border border-white/10 bg-[#161616] transition-colors duration-150 focus-within:border-white/25 focus-within:bg-[#1a1a1a]">
+    <div className="relative rounded-2xl border border-neutral-200 bg-neutral-50 transition-colors focus-within:border-indigo-400">
       <label htmlFor="neo-command" className="sr-only">
         Command
       </label>
-      <div className="px-4 pb-1 pt-3.5">
+      <div className="px-5 pb-3 pt-4">
         <textarea
           id="neo-command"
           ref={inputRef}
@@ -1161,11 +1274,7 @@ export default function App() {
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={(event) => {
-            if (
-              event.key === 'Enter' &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing
-            ) {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
               send()
             }
@@ -1175,14 +1284,14 @@ export default function App() {
               ? 'Describe a browser task for Neo…'
               : executionMode === 'rules'
                 ? 'Enter a browser command…'
-                : 'Ask Neo anything or give it a task…'
+                : 'Ask anything or describe a browser task…'
           }
           spellCheck={false}
-          className="block w-full resize-none overflow-y-auto bg-transparent text-[15px] leading-6 text-neutral-100 placeholder:text-neutral-500"
+          className="block w-full resize-none overflow-y-auto bg-transparent text-[16px] leading-6 text-neutral-900 placeholder:text-neutral-500"
         />
       </div>
 
-      <div className="flex items-center justify-between gap-3 px-2.5 pb-2.5 pt-1">
+      <div className="flex items-center justify-between gap-3 px-3 pb-3 pt-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
@@ -1190,21 +1299,22 @@ export default function App() {
             disabled={Boolean(activeRun)}
             aria-label={listening ? 'Stop voice input' : 'Voice command (experimental)'}
             title={listening ? 'Stop voice input' : 'Voice command (experimental)'}
-            className={`inline-flex h-11 w-11 items-center justify-center rounded-lg transition-colors duration-150 disabled:opacity-40 sm:h-8 sm:w-8 ${
+            className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-40 sm:h-9 sm:w-9 ${
               listening
-                ? 'bg-white text-black'
-                : 'text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100'
+                ? 'bg-indigo-600 text-white'
+                : 'text-neutral-600 hover:bg-neutral-200 hover:text-neutral-900'
             }`}
           >
-            <Icon name="mic" className={`h-[15px] w-[15px] ${listening ? 'animate-pulse' : ''}`} />
+            <Icon name="mic" className={`h-[18px] w-[18px] ${listening ? 'animate-pulse' : ''}`} />
           </button>
+
           <ModeSelector
             value={executionMode}
             onChange={setExecutionMode}
             disabled={Boolean(activeRun)}
           />
 
-          <div className="relative">
+          <div className="relative min-w-0">
             <button
               type="button"
               onClick={() => setModelOpen((open) => !open)}
@@ -1214,128 +1324,151 @@ export default function App() {
               aria-expanded={modelOpen}
               disabled={Boolean(activeRun)}
               aria-label="Selected AI model"
-            title="Change AI model"
-            className="inline-flex h-11 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12px] text-neutral-400 sm:h-8 transition-colors duration-150 hover:bg-white/[0.06] hover:text-neutral-200 disabled:opacity-40"
-          >
-            <span className="max-w-[180px] truncate">{aiConfig.model}</span>
-            {/* Down head marks the control as a dropdown, and flips when open. */}
-            <Icon
-              name="chevronDown"
-              className={`h-3 w-3 shrink-0 text-neutral-500 transition-transform duration-150 ${modelOpen ? 'rotate-180' : ''}`}
-            />
-          </button>
+              title="Change AI model"
+              className="inline-flex h-11 max-w-full items-center gap-3 rounded-lg border border-neutral-200 bg-white px-3 text-[14px] font-medium text-neutral-800 transition-colors hover:border-neutral-400 disabled:opacity-40 sm:h-9"
+            >
+              <span className="max-w-[180px] truncate">{aiConfig.model}</span>
+              <Icon
+                name="chevronDown"
+                className={`h-3.5 w-3.5 shrink-0 text-neutral-500 transition-transform ${
+                  modelOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
 
-          {modelOpen && (() => {
-            const providers = aiConfig.providers?.length ? aiConfig.providers : DEFAULT_PROVIDERS
-            const selectedMeta = providers.find((p) => p.id === aiDraft.provider) || providers[0]
-            const keyPlaceholder = selectedMeta?.hasApiKey
-              ? (selectedMeta.apiKeySource === 'env' ? 'Using env var (override…)' : 'Saved (enter to replace)')
-              : (selectedMeta?.requiresApiKey ? 'Paste API key' : 'Optional for local servers')
-            return (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setModelOpen(false)} />
-                <div className="neo-provider-menu absolute bottom-full left-0 z-20 mb-2 w-80 rounded-xl border border-neutral-800 bg-[#1b1b1b] p-3 shadow-2xl shadow-black/60">
-                  <p className="mb-2 text-[11px] font-medium uppercase tracking-wide text-neutral-500">AI provider</p>
-                  <label className="mb-2 block text-[12px] text-neutral-400">
-                    Provider
-                    <select
-                      value={aiDraft.provider}
-                      onChange={(event) => changeAiProvider(event.target.value)}
-                      className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none focus:border-neutral-600"
-                    >
-                      {providers.map((p) => (
-                        <option key={p.id} value={p.id}>{p.label}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="mb-2 block text-[12px] text-neutral-400">
-                    Base URL
-                    <input
-                      value={aiDraft.baseUrl}
-                      onChange={(event) => setAiDraft((draft) => ({ ...draft, baseUrl: event.target.value }))}
-                      spellCheck={false}
-                      className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none focus:border-neutral-600"
-                    />
-                  </label>
-                  <label className="mb-2 block text-[12px] text-neutral-400">
-                    Model
-                    <input
-                      list="neo-ai-models"
-                      value={aiDraft.model}
-                      onChange={(event) => setAiDraft((draft) => ({ ...draft, model: event.target.value }))}
-                      spellCheck={false}
-                      className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none focus:border-neutral-600"
-                    />
-                    {aiModels.length > 0 && (
-                      <datalist id="neo-ai-models">
-                        {aiModels.map((m) => <option key={m} value={m} />)}
-                      </datalist>
+            {modelOpen && (() => {
+              const providers = aiConfig.providers?.length ? aiConfig.providers : DEFAULT_PROVIDERS
+              const selectedMeta =
+                providers.find((p) => p.id === aiDraft.provider) || providers[0]
+              const keyPlaceholder = selectedMeta?.hasApiKey
+                ? selectedMeta.apiKeySource === 'env'
+                  ? 'Using env var (override…)'
+                  : 'Saved (enter to replace)'
+                : selectedMeta?.requiresApiKey
+                  ? 'Paste API key'
+                  : 'Optional for local servers'
+              return (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setModelOpen(false)} />
+                  <div className="absolute bottom-full left-0 z-20 mb-2 w-72 rounded-xl border border-neutral-200 bg-white p-4 shadow-lg sm:w-80">
+                    <p className="mb-3 text-[14px] font-semibold text-neutral-900">AI provider</p>
+                    <label className="mb-3 block text-[12px] text-neutral-600">
+                      Provider
+                      <select
+                        value={aiDraft.provider}
+                        onChange={(event) => changeAiProvider(event.target.value)}
+                        className={fieldClass}
+                      >
+                        {providers.map((p) => (
+                          <option key={p.id} value={p.id}>{p.label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="mb-3 block text-[12px] text-neutral-600">
+                      Base URL
+                      <input
+                        value={aiDraft.baseUrl}
+                        onChange={(event) => {
+                          setAiDraft((draft) => ({ ...draft, baseUrl: event.target.value }))
+                          setAiTest('')
+                        }}
+                        spellCheck={false}
+                        className={fieldClass}
+                      />
+                    </label>
+                    <label className="mb-3 block text-[12px] text-neutral-600">
+                      Model
+                      <input
+                        list="neo-ai-models"
+                        value={aiDraft.model}
+                        onChange={(event) => {
+                          setAiDraft((draft) => ({ ...draft, model: event.target.value }))
+                          setAiTest('')
+                        }}
+                        spellCheck={false}
+                        className={fieldClass}
+                      />
+                      {aiModels.length > 0 && (
+                        <datalist id="neo-ai-models">
+                          {aiModels.map((m) => <option key={m} value={m} />)}
+                        </datalist>
+                      )}
+                    </label>
+                    {aiDraft.provider === 'crowllm' && (
+                      <label className="mb-3 block text-[12px] text-neutral-600">
+                        Fallback models
+                        <input
+                          value={aiDraft.fallbackModels}
+                          onChange={(event) => {
+                            setAiDraft((draft) => ({ ...draft, fallbackModels: event.target.value }))
+                            setAiTest('')
+                          }}
+                          placeholder="glm-4.7-flash:free"
+                          title="Comma-separated free models tried, in order, when the main model is rate-limited (HTTP 429)."
+                          spellCheck={false}
+                          className={fieldClass}
+                        />
+                      </label>
                     )}
-                  </label>
-                  {aiDraft.provider === 'crowllm' && (
-                    <label className="mb-2 block text-[12px] text-neutral-400">
-                      Fallback models
-                      <input
-                        value={aiDraft.fallbackModels}
-                        onChange={(event) => setAiDraft((draft) => ({ ...draft, fallbackModels: event.target.value }))}
-                        placeholder="glm-4.7-flash:free"
-                        title="Comma-separated free models tried, in order, when the main model is rate-limited (HTTP 429)."
-                        spellCheck={false}
-                        className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none placeholder:text-neutral-600 focus:border-neutral-600"
-                      />
-                    </label>
-                  )}
-                  {aiDraft.provider !== 'ollama' && (
-                    <label className="block text-[12px] text-neutral-400">
-                      <span className="flex items-center justify-between">
-                        <span>API key</span>
-                        {selectedMeta?.apiKeySource === 'config' && (
-                          <button
-                            type="button"
-                            onClick={() => saveAiSettings({ apiKey: '', clearApiKey: true })}
-                            className="text-[11px] text-neutral-500 transition hover:text-neutral-200"
-                          >
-                            Clear
-                          </button>
-                        )}
-                      </span>
-                      <input
-                        type="password"
-                        value={aiDraft.apiKey}
-                        onChange={(event) => setAiDraft((draft) => ({ ...draft, apiKey: event.target.value }))}
-                        placeholder={keyPlaceholder}
-                        autoComplete="off"
-                        spellCheck={false}
-                        className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-900 px-2.5 py-1.5 text-[13px] text-neutral-100 outline-none placeholder:text-neutral-600 focus:border-neutral-600"
-                      />
-                    </label>
-                  )}
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={async () => { if (await saveAiSettings()) setModelOpen(false) }}
-                      className="rounded-lg bg-white px-3 py-1.5 text-[12px] font-medium text-black transition hover:bg-neutral-200"
-                    >
-                      Save
-                    </button>
-                    <button
-                      type="button"
-                      onClick={testAi}
-                      disabled={testing}
-                      className="rounded-lg border border-neutral-800 px-3 py-1.5 text-[12px] text-neutral-300 transition hover:border-neutral-600 hover:text-white disabled:opacity-50"
-                    >
-                      {testing ? 'Testing…' : 'Test'}
-                    </button>
+                    {aiDraft.provider !== 'ollama' && (
+                      <label className="block text-[12px] text-neutral-600">
+                        <span className="flex items-center justify-between">
+                          <span>API key</span>
+                          {selectedMeta?.apiKeySource === 'config' && (
+                            <button
+                              type="button"
+                              onClick={() => saveAiSettings({ apiKey: '', clearApiKey: true })}
+                              className="text-[12px] text-neutral-600 hover:text-neutral-900"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </span>
+                        <input
+                          type="password"
+                          value={aiDraft.apiKey}
+                          onChange={(event) => {
+                            setAiDraft((draft) => ({ ...draft, apiKey: event.target.value }))
+                            setAiTest('')
+                          }}
+                          placeholder={keyPlaceholder}
+                          autoComplete="off"
+                          spellCheck={false}
+                          className={fieldClass}
+                        />
+                      </label>
+                    )}
+                    <div className="mt-4 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (await saveAiSettings()) setModelOpen(false)
+                        }}
+                        className="rounded-lg bg-neutral-900 px-4 py-2 text-[13px] font-medium text-white hover:bg-neutral-700"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={testAi}
+                        disabled={testing}
+                        className="rounded-lg border border-neutral-300 px-4 py-2 text-[13px] font-medium text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
+                      >
+                        {testing ? 'Testing…' : 'Test'}
+                      </button>
+                    </div>
+                    {aiTest && (
+                      <p className="mt-3 break-words text-[12px] leading-5 text-neutral-600">
+                        {aiTest}
+                      </p>
+                    )}
                   </div>
-                  {aiTest && <p className="mt-2 break-words text-[12px] leading-5 text-neutral-500">{aiTest}</p>}
-                </div>
-              </>
-            )
-          })()}
+                </>
+              )
+            })()}
           </div>
         </div>
 
-        {/* One control that changes meaning, rather than two that swap places. */}
         {activeRun ? (
           <button
             type="button"
@@ -1343,9 +1476,9 @@ export default function App() {
             disabled={stopping}
             aria-label="Stop command"
             title="Stop command"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-600 text-white sm:h-8 sm:w-8 transition-colors duration-150 hover:bg-neutral-500 disabled:opacity-50"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-900 text-white transition-colors hover:bg-neutral-700 disabled:opacity-50 sm:h-10 sm:w-10"
           >
-            <Icon name="stop" className="h-3 w-3" />
+            <Icon name="stop" className="h-3.5 w-3.5" />
           </button>
         ) : (
           <button
@@ -1353,177 +1486,309 @@ export default function App() {
             onClick={send}
             disabled={!input.trim()}
             aria-label="Send command"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-black sm:h-8 sm:w-8 transition-all duration-150 hover:bg-neutral-200 disabled:scale-95 disabled:cursor-not-allowed disabled:bg-neutral-800 disabled:text-neutral-500"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white transition-colors hover:bg-indigo-700 disabled:bg-neutral-200 disabled:text-neutral-500 sm:h-10 sm:w-10"
           >
-            <Icon name="arrowUp" className="h-4 w-4" />
+            <Icon name="arrowUp" className="h-5 w-5" />
           </button>
         )}
       </div>
-      {voiceNotice && <p className="px-3.5 pb-2.5 text-[12px] text-neutral-400">{voiceNotice}</p>}
+      {voiceNotice && <p className="px-5 pb-3 text-[13px] text-neutral-600">{voiceNotice}</p>}
     </div>
   )
 
   return (
-    <div className={`neo-app relative flex h-screen overflow-hidden bg-[#141414] text-neutral-100 ${resizing ? 'select-none' : ''}`}>
-      <button
-        type="button"
-        onClick={() => setSidebarOpen((open) => !open)}
-        aria-label={sidebarOpen ? 'Close chat history' : 'Open chat history'}
-        title={sidebarOpen ? 'Close chat history' : 'Open chat history'}
-        style={{
-          left: sidebarOpen
-            ? `min(${sidebarWidth - 46}px, calc(100vw - 70px))`
-            : 12,
-        }}
-        className="neo-sidebar-toggle fixed top-3 z-50 flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-800 bg-[#111]/95 text-neutral-400 transition-[left,colors] duration-150 hover:border-neutral-600 hover:text-white"
-      >
-        <Icon name={sidebarOpen ? 'x' : 'menu'} className="h-5 w-5" />
-      </button>
+    <div
+      className={`relative flex h-screen overflow-hidden bg-white text-neutral-900 ${
+        resizing ? 'select-none' : ''
+      }`}
+    >
       {sidebarOpen && (
         <>
-          <div className="fixed inset-0 z-30 bg-black/60 lg:hidden" onClick={() => setSidebarOpen(false)} />
+          <div
+            className="fixed inset-0 z-30 bg-black/40 lg:hidden"
+            onClick={() => setSidebarOpen(false)}
+          />
           <aside
-            className="neo-sidebar relative z-40 flex shrink-0 flex-col border-r border-neutral-900 bg-[#0a0a0a] p-3"
+            className="fixed inset-y-0 left-0 z-40 flex max-w-[85vw] shrink-0 flex-col border-r border-neutral-200 bg-neutral-50 lg:relative"
             style={{ width: sidebarWidth }}
           >
-            <div className="border-b border-neutral-800/70 px-1 pb-3 pt-1">
-              <div className="flex items-center px-1">
-                <img src="/neo-logo.svg" alt="NEO" className="h-7 w-auto max-w-[80%] object-contain object-left" />
+            <div className="flex h-[70px] shrink-0 items-center gap-3 border-b border-neutral-200 px-5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white">
+                <Icon name="layers" className="h-5 w-5" />
+              </span>
+              <span className="text-[18px] font-bold">NEO</span>
+              <span className="rounded bg-indigo-100 px-2 py-0.5 font-mono text-[12px] font-semibold text-indigo-700">
+                AGENT
+              </span>
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(false)}
+                aria-label="Close chat history"
+                title="Close chat history"
+                className="ml-auto rounded-lg p-2 text-neutral-600 hover:bg-neutral-200 hover:text-neutral-900"
+              >
+                <Icon name="collapse" className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 px-4 pt-4">
+              <button
+                type="button"
+                onClick={startNewChat}
+                className="flex h-10 w-full items-center justify-center gap-2.5 rounded-lg bg-neutral-900 text-[14px] font-semibold text-white transition hover:bg-neutral-700"
+              >
+                <Icon name="plus" className="h-4 w-4" />
+                New Task
+              </button>
+              <div className="relative">
+                <Icon
+                  name="search"
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500"
+                />
+                <input
+                  type="search"
+                  value={chatQuery}
+                  onChange={(event) => setChatQuery(event.target.value)}
+                  aria-label="Search chats"
+                  placeholder="Search chats…"
+                  className="h-9 w-full rounded-lg border border-neutral-200 bg-white pl-9 pr-3 text-[13px] outline-none placeholder:text-neutral-500 focus:border-indigo-400"
+                />
               </div>
-          <button
-            type="button"
-            onClick={startNewChat}
-            className="mt-3 flex w-full items-center gap-2.5 rounded-xl border border-neutral-800/80 bg-neutral-900/40 px-3 py-2 text-sm text-neutral-200 shadow-[0_1px_0_rgba(255,255,255,0.03)_inset] transition hover:border-neutral-600 hover:bg-neutral-800/70 hover:text-white"
-          >
-            <Icon name="plus" className="h-4 w-4" />
-            New chat
-          </button>
-        </div>
+            </div>
 
-        <div className="px-2.5 pb-2 pt-4 text-[10px] font-medium uppercase tracking-[0.16em] text-neutral-600">
-          Chats
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-          {orderedChats.length === 0 ? (
-            <p className="px-2.5 py-2 text-xs text-neutral-600">No chats yet.</p>
-          ) : (            <ul className="space-y-0.5">
-              {orderedChats.map((chat) => {
-                const isActive = chat.id === activeChatId
-                const isEditing = chat.id === editingId
-                return (
-                  <li
-                    key={chat.id}
-                      aria-current={isActive ? 'true' : undefined}
-                    className={`group relative flex items-center rounded-xl transition ${
-                      isActive
-                        ? 'bg-neutral-800/80 text-white'
-                        : 'text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200'
-                    }`}
-                  >
-                    {isEditing ? (
-                      <input
-                        autoFocus
-                        value={draftTitle}
-                        onChange={(event) => setDraftTitle(event.target.value)}
-                        onBlur={() => commitRename(chat.id)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') commitRename(chat.id)
-                          if (event.key === 'Escape') setEditingId(null)
-                        }}
-                        className="w-full rounded-xl bg-transparent px-2.5 py-2 text-sm text-white outline-none"
-                      />
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => selectChat(chat.id)}
-                          className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left text-sm"
+            <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4">
+              {chatGroups.length === 0 && (
+                <p className="px-2.5 py-5 text-[13px] text-neutral-600">
+                  {query ? 'No matching chats.' : 'No chats yet.'}
+                </p>
+              )}
+              {chatGroups.map((group) => (
+                <section key={group.name}>
+                  <h2 className="px-2.5 pb-2 pt-5 text-[12px] font-semibold text-neutral-500">
+                    {group.name}
+                  </h2>
+                  <ul className="space-y-1">
+                    {group.items.map((chat) => {
+                      const isActive = chat.id === activeChatId
+                      const isRunning = chat.id === activeRun?.chatId
+                      const failed = Boolean(chat.messages[chat.messages.length - 1]?.error)
+                      return (
+                        <li
+                          key={chat.id}
+                          aria-current={isActive ? 'true' : undefined}
+                          className={`group relative flex items-center rounded-lg border transition ${
+                            isActive
+                              ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                              : 'border-transparent text-neutral-700 hover:bg-neutral-200/60'
+                          }`}
                         >
-                          {chat.pinned && <Icon name="pin" filled className="h-3.5 w-3.5 shrink-0 text-neutral-200" />}
-                          <span className="truncate">{chat.title}</span>
-                        </button>
-                        <div className="flex shrink-0 items-center gap-0.5 pr-1.5 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
-                          <button
-                            type="button"
-                            onClick={() => togglePin(chat.id)}
-                            title={chat.pinned ? 'Unpin chat' : 'Pin chat'}
-                            aria-label={chat.pinned ? 'Unpin chat' : 'Pin chat'}
-                            className="rounded-md p-1.5 text-neutral-500 transition hover:bg-neutral-700 hover:text-white"
-                          >
-                            <Icon name="pin" filled={Boolean(chat.pinned)} className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => startRename(chat)}
-                            title="Rename chat"
-                            aria-label="Rename chat"
-                            className="rounded-md p-1.5 text-neutral-500 transition hover:bg-neutral-700 hover:text-white"
-                          >
-                            <Icon name="pencil" className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteChat(chat.id)}
-                            title="Delete chat"
-                            aria-label="Delete chat"
-                            className="rounded-md p-1.5 text-neutral-500 transition hover:bg-neutral-700 hover:text-white"
-                          >
-                            <Icon name="trash" className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </div>
+                          {chat.id === editingId ? (
+                            <input
+                              autoFocus
+                              aria-label="Chat title"
+                              value={draftTitle}
+                              onChange={(event) => setDraftTitle(event.target.value)}
+                              onBlur={() => commitRename(chat.id)}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') commitRename(chat.id)
+                                if (event.key === 'Escape') setEditingId(null)
+                              }}
+                              className="w-full rounded-lg bg-white px-3 py-2.5 text-[14px] text-neutral-900 outline-none"
+                            />
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => selectChat(chat.id)}
+                                className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left text-[14px]"
+                              >
+                                <span className="flex w-4 shrink-0 justify-center">
+                                  {isRunning ? (
+                                    <Icon name="play" filled className="h-3 w-3 text-indigo-600" />
+                                  ) : failed ? (
+                                    <span className="font-bold text-amber-600">!</span>
+                                  ) : (
+                                    <Icon name="check" className="h-3.5 w-3.5 text-emerald-600" />
+                                  )}
+                                </span>
+                                <span className={`truncate ${isActive ? 'font-semibold' : ''}`}>
+                                  {chat.title}
+                                </span>
+                              </button>
+                              <div className="flex w-0 shrink-0 items-center overflow-hidden opacity-0 focus-within:w-auto focus-within:pr-1.5 focus-within:opacity-100 group-hover:w-auto group-hover:pr-1.5 group-hover:opacity-100">
+                                <button
+                                  type="button"
+                                  onClick={() => togglePin(chat.id)}
+                                  title={chat.pinned ? 'Unpin chat' : 'Pin chat'}
+                                  aria-label={chat.pinned ? 'Unpin chat' : 'Pin chat'}
+                                  className="rounded-md p-1.5 text-neutral-600 hover:bg-white hover:text-neutral-900"
+                                >
+                                  <Icon name="pin" filled={Boolean(chat.pinned)} className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => startRename(chat)}
+                                  title="Rename chat"
+                                  aria-label="Rename chat"
+                                  className="rounded-md p-1.5 text-neutral-600 hover:bg-white hover:text-neutral-900"
+                                >
+                                  <Icon name="pencil" className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteChat(chat.id)}
+                                  title="Delete chat"
+                                  aria-label="Delete chat"
+                                  className="rounded-md p-1.5 text-neutral-600 hover:bg-white hover:text-red-700"
+                                >
+                                  <Icon name="trash" className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </section>
+              ))}
+            </div>
 
-        <p className="border-t border-neutral-900 px-2.5 pb-1 pt-3 text-[11px] text-neutral-600">
-          Chat history is saved in this browser.
-        </p>
+            <div className="border-t border-neutral-200 px-4 py-3">
+              <p
+                title="Chat history is saved in this browser."
+                className="flex items-center gap-2.5 px-2 py-2 text-[13px] text-neutral-600"
+              >
+                <Icon name="info" />
+                Saved locally
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
+                  setHistoryOpen(true)
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[14px] text-neutral-800 hover:bg-neutral-200"
+              >
+                <Icon name="history" />
+                Task history
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(activeRun)}
+                onClick={() => {
+                  if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
+                  setModelOpen(true)
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[14px] text-neutral-800 hover:bg-neutral-200 disabled:opacity-40"
+              >
+                <Icon name="settings" />
+                Settings
+              </button>
+            </div>
 
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize chat history"
-          title="Drag to resize"
-          onPointerDown={startResize}
-          onPointerMove={moveResize}
-          onPointerUp={endResize}
-          onLostPointerCapture={endResize}
-          className={`absolute right-0 top-0 z-20 h-full w-2 -translate-x-1/2 cursor-col-resize transition ${
-            resizing ? 'bg-neutral-600' : 'bg-transparent hover:bg-neutral-700/60'
-          }`}
-        />
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize chat history"
+              title="Drag to resize"
+              onPointerDown={startResize}
+              onPointerMove={moveResize}
+              onPointerUp={endResize}
+              onLostPointerCapture={endResize}
+              className={`absolute right-0 top-0 z-20 h-full w-2 translate-x-1/2 cursor-col-resize touch-none transition ${
+                resizing ? 'bg-indigo-300' : 'bg-transparent hover:bg-indigo-200'
+              }`}
+            />
           </aside>
         </>
       )}
 
-      <main className="neo-main relative flex min-w-0 flex-1 flex-col">
-
-        <WorkspaceHeader
-          connected={connected}
-          serverState={serverState}
-          sidebarOpen={sidebarOpen}
-          activeChat={activeChat}
-          onHistory={() => setHistoryOpen(true)}
-        />
+      <main className="relative flex min-w-0 flex-1 flex-col bg-white">
+        <header className="flex min-h-[70px] shrink-0 items-center gap-3 border-b border-neutral-200 px-4 py-3 sm:px-6">
+          {!sidebarOpen && (
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open chat history"
+              title="Open chat history"
+              className="rounded-lg p-2 text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+            >
+              <Icon name="menu" className="h-5 w-5" />
+            </button>
+          )}
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <h1 className="truncate text-[17px] font-semibold">
+                {activeChat?.title || 'New task'}
+              </h1>
+              <span
+                className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-0.5 text-[13px] font-medium ${
+                  connected
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-neutral-300 bg-neutral-100 text-neutral-600'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-neutral-400'}`}
+                />
+                {connected ? 'Connected' : 'Offline'}
+              </span>
+            </div>
+            {runControls && (
+              <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-mono text-indigo-700">
+                  {runControls.approval
+                    ? 'Waiting for approval'
+                    : runControls.paused
+                      ? 'Paused'
+                      : browsing
+                        ? `Running: Step ${Math.max(runMessage.currentIndex, 0) + 1}`
+                        : 'Running'}
+                </span>
+                <button
+                  type="button"
+                  onClick={runControls.paused ? runControls.onResume : runControls.onPause}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 py-1 font-medium hover:bg-neutral-100"
+                >
+                  <Icon name={runControls.paused ? 'play' : 'pause'} className="h-3.5 w-3.5" />
+                  {runControls.paused ? 'Resume' : 'Pause'}
+                </button>
+                <button
+                  type="button"
+                  onClick={runControls.onStop}
+                  disabled={stopping}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 py-1 font-medium hover:bg-neutral-100 disabled:opacity-50"
+                >
+                  <Icon name="stop" className="h-3.5 w-3.5" />
+                  {stopping ? 'Stopping…' : 'Stop'}
+                </button>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setPanelOpen((open) => !open)}
+            aria-expanded={panelOpen}
+            aria-label="Live Panel"
+            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 text-[14px] font-medium text-neutral-800 hover:bg-neutral-100"
+          >
+            <Icon name="panel" />
+            <span className="hidden sm:inline">Live Panel</span>
+          </button>
+        </header>
 
         {activeRun && activeRun.chatId !== activeChatId && (
-          <div className="flex items-center justify-between gap-3 border-b border-neutral-800 bg-neutral-900/70 px-5 py-3 text-sm text-neutral-200">
+          <div className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-[13px] text-neutral-800 sm:px-6">
             <span>
               {serverState?.approval
                 ? 'A task needs your approval.'
                 : 'A command is running in another chat.'}
             </span>
-
             <button
               type="button"
               onClick={() => selectChat(activeRun.chatId)}
-              className="shrink-0 rounded-lg border border-neutral-700 bg-neutral-800/80 px-3 py-1.5 text-neutral-100 transition hover:border-neutral-500 hover:bg-neutral-700"
+              className="shrink-0 rounded-md border border-neutral-300 bg-white px-3 py-1 font-medium hover:bg-neutral-100"
             >
               View task
             </button>
@@ -1532,59 +1797,171 @@ export default function App() {
 
         {hasMessages ? (
           <>
-            <div className="neo-transcript flex-1 overflow-y-auto">
-              <div className="mx-auto w-full max-w-3xl space-y-7 px-6 pb-6 pt-8">
-
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="mx-auto w-full max-w-[888px] space-y-7 px-4 py-8 sm:px-6">
                 {activeChat.messages.map((message) => (
                   <MessageRow
                     key={message.id}
                     message={message}
-                    controls={
-                      activeRun?.messageId === message.id
-                        ? runControls
-                        : null
-                    }
+                    controls={activeRun?.messageId === message.id ? runControls : null}
                   />
                 ))}
-
                 <div ref={endRef} />
               </div>
             </div>
-
-            <div className="neo-chat-footer">
-              <div className="mx-auto w-full max-w-3xl">
-                {composer}
-              </div>
+            <div className="border-t border-neutral-200 px-4 py-5 sm:px-6">
+              <div className="mx-auto w-full max-w-[840px]">{composer}</div>
             </div>
           </>
         ) : (
-          <WelcomeScreen
-            composer={composer}
-            listening={listening}
-            running={Boolean(activeRun)}
-          />
+          <div className="flex flex-1 flex-col items-center justify-center px-4 sm:px-6">
+            <div className="w-full max-w-[840px] translate-y-[7vh]">
+              <h2 className="mb-6 text-center text-2xl font-semibold tracking-tight sm:text-3xl">
+                What&apos;s on your mind today?
+              </h2>
+              {composer}
+            </div>
+          </div>
         )}
-
-        <TaskHistory
-          open={historyOpen}
-          onClose={() => setHistoryOpen(false)}
-          running={Boolean(activeRun)}
-          onReuse={(command, mode) => {
-            setInput(command)
-
-            setExecutionMode(
-              ['chat', 'task', 'rules'].includes(mode)
-                ? mode
-                : 'chat'
-            )
-
-            requestAnimationFrame(() => {
-              inputRef.current?.focus()
-            })
-          }}
-        />
-
       </main>
+
+      <TaskHistory
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        running={Boolean(activeRun)}
+        onReuse={(command, mode) => {
+          setInput(command)
+          setExecutionMode(['chat', 'task', 'rules'].includes(mode) ? mode : 'chat')
+          requestAnimationFrame(() => inputRef.current?.focus())
+        }}
+      />
+
+      {panelOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-30 bg-black/40 xl:hidden"
+            onClick={() => setPanelOpen(false)}
+          />
+          <aside
+            aria-label="Live browser"
+            className="fixed inset-y-0 right-0 z-40 flex w-[400px] max-w-[90vw] shrink-0 flex-col border-l border-neutral-200 bg-neutral-50 xl:relative"
+          >
+            <div className="flex h-[70px] shrink-0 items-center gap-2.5 border-b border-neutral-200 px-5">
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${
+                  previewSrc && previewLive ? 'bg-emerald-500' : 'bg-neutral-300'
+                }`}
+              />
+              <h2 className="text-[14px] font-semibold">Live browser</h2>
+              <button
+                type="button"
+                onClick={() => setPanelOpen(false)}
+                aria-label="Close live panel"
+                className="ml-auto rounded-lg p-2 text-neutral-600 hover:bg-neutral-200 hover:text-neutral-900"
+              >
+                <Icon name="x" className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
+              <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white">
+                <div className="border-b border-neutral-200 bg-neutral-100 p-2">
+                  <p className="truncate rounded-md border border-neutral-200 bg-white px-3 py-1.5 font-mono text-[12px] text-neutral-600">
+                    {pageUrl ? pageUrl.replace(/^https?:\/\/(www\.)?/, '') : 'No page open'}
+                  </p>
+                </div>
+                {previewSrc ? (
+                  <div className="relative bg-neutral-900">
+                    <img
+                      src={previewSrc}
+                      alt="Live browser preview"
+                      className="max-h-[420px] w-full object-contain object-top"
+                    />
+                    {previewLive && (
+                      <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-md bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white">
+                        <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+                        Live
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  <p className="px-5 py-14 text-center text-[13px] leading-5 text-neutral-600">
+                    {previewError ||
+                      (browsing && runChatId === activeChatId
+                        ? 'Connecting live preview…'
+                        : 'The page appears here when Neo uses the browser.')}
+                  </p>
+                )}
+              </div>
+
+              {(runControls || pageUrl) && (
+                <section>
+                  <h3 className="mb-2.5 text-[13px] font-semibold text-neutral-600">
+                    Quick controls
+                  </h3>
+                  <div className="flex gap-2.5">
+                    {runControls && (
+                      <button
+                        type="button"
+                        onClick={runControls.paused ? runControls.onResume : runControls.onPause}
+                        className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white text-[14px] font-medium hover:border-neutral-400"
+                      >
+                        <Icon name={runControls.paused ? 'play' : 'pause'} />
+                        {runControls.paused ? 'Resume' : 'Pause'}
+                      </button>
+                    )}
+                    {pageUrl && (
+                      <a
+                        href={pageUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white text-[14px] font-medium hover:border-neutral-400"
+                      >
+                        <Icon name="external" />
+                        Open External
+                      </a>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {visitedUrls.length > 0 && (
+                <section>
+                  <h3 className="mb-2.5 text-[13px] font-semibold text-neutral-600">
+                    Visited pages ({visitedUrls.length})
+                  </h3>
+                  <ul className="space-y-2">
+                    {visitedUrls.map((url, index) => (
+                      <li key={url}>
+                        <a
+                          href={url}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={url}
+                          className={`flex items-center gap-2.5 rounded-lg border bg-white px-3 py-2.5 font-mono text-[13px] hover:border-neutral-400 ${
+                            index === 0
+                              ? 'border-indigo-200 text-indigo-700'
+                              : 'border-neutral-200 text-neutral-700'
+                          }`}
+                        >
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              index === 0 ? 'bg-indigo-500' : 'bg-neutral-400'
+                            }`}
+                          />
+                          <span className="truncate">
+                            {url.replace(/^https?:\/\/(www\.)?/, '')}
+                          </span>
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </div>
+          </aside>
+        </>
+      )}
     </div>
   )
 }
