@@ -1,5 +1,128 @@
 @import "tailwindcss";
 
+/* Ukiyo-e / washi paper theme.
+   Components use these semantic tokens only; change a value here to re-theme. */
+@theme static {
+  /* Surfaces */
+  --color-canvas: #f5efe0;       /* washi cream: page and chat background */
+  --color-panel: #efe7d4;        /* aged parchment: side rails and top bar */
+  --color-card: #f8f3e6;         /* rice paper: cards, inputs, popovers */
+  --color-line: #c9bea8;         /* hairline dividers */
+  --color-line-strong: rgb(43 38 35 / 0.3); /* sumi ink at low opacity */
+  --color-sumi: #2b2623;         /* frame line, scrims */
+
+  /* Text */
+  --color-ink: #1f1b18;
+  --color-muted: #6e655d;
+  --color-on-accent: #f7f2e7;    /* washi ivory on dark or accent fills */
+
+  /* Brand and interaction */
+  --color-cta: #c95a42;          /* vermilion seal: New Task */
+  --color-cta-hover: #b44e38;
+  --color-bubble: #2b4666;       /* indigo dye: the user's messages */
+  --color-selected: #d7dce0;     /* mist slate: active item, hover */
+  --color-action: #3b5278;       /* slate indigo: send, avatar, focus */
+  --color-action-hover: #314464;
+
+  /* Status. The *-ink and danger shades are darkened from the palette so that
+     small text stays readable; the palette has no error colour of its own. */
+  --color-success: #4e8a6a;      /* celadon: live, connected, done */
+  --color-success-ink: #2e5941;
+  --color-running: #e3e1ec;
+  --color-running-ink: #4a465c;
+  --color-warning: #c88a2b;      /* ochre: attention */
+  --color-warning-ink: #7a5010;
+  --color-warning-tint: #f1e3c4;
+  --color-danger: #99341f;
+  --color-danger-tint: #f3ded3;
+
+  /* Illustration palette: chat backdrop only */
+  --color-scene-sky: #7e9eb2;
+  --color-scene-snow: #e6ecee;
+  --color-scene-pine: #4f6d5b;
+  --color-scene-umber: #6b5a4e;
+
+  --shadow-card: 0 1px 2px rgb(43 38 35 / 0.08), 0 4px 14px rgb(43 38 35 / 0.06);
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.17 0 0 0 0 0.15 0 0 0 0 0.14 0 0 0 0.09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  body {
+    background: var(--color-panel);
+    color: var(--color-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-action);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--color-warning) 35%, transparent);
+  }
+}
+
+.paper-grain {
+  background-image: var(--paper-grain);
+}
+
+/* The mockup's ink frame: a fine sumi line with notched corners, drawn over the
+   outer edge of the app. The colour is repeated inside the SVG because a data
+   URL cannot read CSS variables. */
+.ink-frame {
+  position: fixed;
+  inset: 3px;
+  z-index: 50;
+  pointer-events: none;
+  border: 16px solid transparent;
+  border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48'%3E%3Cpath fill='none' stroke='%232B2623' stroke-width='2' d='M14 1H34A13 13 0 0 0 47 14V34A13 13 0 0 0 34 47H14A13 13 0 0 0 1 34V14A13 13 0 0 0 14 1Z'/%3E%3C/svg%3E") 16 stretch;
+}
+
+/* Chat backdrop: one artwork used twice, clouds along the top and the
+   landscape along the bottom, so it holds together at any height.
+   Set --scene-art to none to switch it off. */
+.chat-scene {
+  --scene-art: url('./assets/washi-scene.webp');
+  position: relative;
+  isolation: isolate;
+  background-image: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--color-scene-sky) 16%, transparent),
+    transparent 30%
+  );
+}
+
+.chat-scene::before,
+.chat-scene::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  right: 0;
+  left: 0;
+  pointer-events: none;
+  background: var(--scene-art) center / cover no-repeat;
+}
+
+.chat-scene::before {
+  top: 0;
+  aspect-ratio: 1399 / 250;
+  max-height: 45%;
+  background-position: center top;
+  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
+
+.chat-scene::after {
+  bottom: 0;
+  aspect-ratio: 1399 / 515;
+  max-height: 100%;
+  background-position: center bottom;
+  mask-image: linear-gradient(to bottom, transparent, #000 30%);
+}
+
 /* ChatGPT-like system UI font stack (no external font download). */
 :root {
   font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif,
@@ -8,12 +131,6 @@
 
 body {
   font-family: inherit;
-}
-
-button,
-textarea,
-input {
-  font: inherit;
 }
 
 /* Click affordance.
@@ -72,10 +189,10 @@ input:disabled,
   scroll-margin-bottom: 1rem;
 }
 
-/* Subtle monochrome scrollbars for chat history and long content. */
+/* Subtle paper-toned scrollbars for chat history and long content. */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #d4d4d4 transparent;
+  scrollbar-color: var(--color-line) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -88,13 +205,13 @@ input:disabled,
 }
 
 *::-webkit-scrollbar-thumb {
-  background: #d4d4d4;
+  background: var(--color-line);
   border: 2px solid transparent;
   border-radius: 999px;
   background-clip: content-box;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: #a3a3a3;
+  background: var(--color-muted);
   background-clip: content-box;
 }

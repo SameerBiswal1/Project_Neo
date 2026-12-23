@@ -296,7 +296,7 @@ function MessageRow({ message, controls = null }) {
   if (message.role === 'user') {
     return (
       <div className="group flex flex-col items-end gap-1.5">
-        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-neutral-900 px-5 py-3 text-[16px] leading-6 text-white">
+        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-bubble px-5 py-3 text-[16px] leading-6 text-on-accent shadow-card">
           {message.text}
         </div>
         <button
@@ -304,7 +304,7 @@ function MessageRow({ message, controls = null }) {
           onClick={copyText}
           aria-label="Copy command"
           title="Copy command"
-          className="inline-flex items-center gap-1.5 px-1 text-[11px] text-neutral-500 opacity-0 transition hover:text-neutral-900 focus:opacity-100 group-hover:opacity-100"
+          className="inline-flex items-center gap-1.5 rounded-md bg-card px-2 py-0.5 text-[11px] text-muted opacity-0 shadow-card transition hover:text-ink focus:opacity-100 group-hover:opacity-100"
         >
           <Icon name={copied ? 'check' : 'copy'} className="h-3.5 w-3.5" />
           {copied ? 'Copied' : 'Copy'}
@@ -327,17 +327,17 @@ function MessageRow({ message, controls = null }) {
   return (
     <div className="space-y-6">
       {(steps.length > 0 || hasLogs) && (
-        <section className="overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50">
+        <section className="overflow-hidden rounded-2xl border border-line bg-card shadow-card">
           {steps.length > 0 && (
             <>
-              <div className="flex items-center gap-2.5 border-b border-neutral-200 px-5 py-3">
+              <div className="flex items-center gap-2.5 border-b border-line px-5 py-3">
                 <span
                   className={`flex h-5 w-5 items-center justify-center rounded-full ${
                     allDone
-                      ? 'bg-emerald-100 text-emerald-700'
+                      ? 'bg-success/20 text-success-ink'
                       : message.running
-                        ? 'bg-indigo-100 text-indigo-600'
-                        : 'bg-amber-100 text-amber-700'
+                        ? 'bg-running text-running-ink'
+                        : 'bg-warning text-ink'
                   }`}
                 >
                   {allDone || message.running ? (
@@ -346,10 +346,10 @@ function MessageRow({ message, controls = null }) {
                     <span className="text-[12px] font-bold">!</span>
                   )}
                 </span>
-                <h2 className="text-[15px] font-semibold text-neutral-900">
+                <h2 className="text-[15px] font-semibold text-ink">
                   Execution plan ({steps.length} {steps.length === 1 ? 'step' : 'steps'})
                 </h2>
-                <span className="ml-auto font-mono text-[12px] text-neutral-500">
+                <span className="ml-auto font-mono text-[12px] text-muted">
                   {doneCount}/{steps.length} done
                 </span>
               </div>
@@ -360,23 +360,23 @@ function MessageRow({ message, controls = null }) {
                   const active = message.running && index === message.currentIndex
                   return (
                     <li key={index} className="flex items-start gap-3 text-[15px] leading-5">
-                      <span className="w-5 shrink-0 font-mono text-[13px] text-neutral-400">
+                      <span className="w-5 shrink-0 font-mono text-[13px] text-muted">
                         {index + 1}.
                       </span>
                       <span className="flex h-5 w-4 shrink-0 items-center justify-center">
                         {failed ? (
-                          <span className="font-bold text-amber-600">!</span>
+                          <span className="font-bold text-warning-ink">!</span>
                         ) : done ? (
-                          <Icon name="check" className="h-4 w-4 text-emerald-600" />
+                          <Icon name="check" className="h-4 w-4 text-success" />
                         ) : active ? (
-                          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
+                          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-action/25 border-t-action" />
                         ) : (
-                          <span className="h-3 w-3 rounded-full border border-neutral-300" />
+                          <span className="h-3 w-3 rounded-full border border-line-strong" />
                         )}
                       </span>
                       <span
                         className={`min-w-0 break-words ${
-                          done || active ? 'text-neutral-800' : 'text-neutral-500'
+                          done || active ? 'text-ink' : 'text-muted'
                         }`}
                       >
                         {label}
@@ -389,23 +389,23 @@ function MessageRow({ message, controls = null }) {
           )}
 
           {hasLogs && (
-            <details className={steps.length > 0 ? 'border-t border-neutral-200' : ''}>
-              <summary className="px-5 py-3 text-[13px] font-medium text-neutral-600 hover:text-neutral-900">
+            <details className={steps.length > 0 ? 'border-t border-line' : ''}>
+              <summary className="px-5 py-3 text-[13px] font-medium text-muted hover:text-ink">
                 View technical logs
               </summary>
               <ul className="max-h-56 space-y-1 overflow-y-auto px-5 pb-4 font-mono">
                 {timeline.map((event, index) => (
                   <li key={`${event.at}-${index}`} className="flex gap-3 text-[12px] leading-5">
-                    <span className="shrink-0 tabular-nums text-neutral-400">
+                    <span className="shrink-0 tabular-nums text-muted">
                       {formatTime(event.at)}
                     </span>
                     <span
                       className={`min-w-0 break-words ${
                         event.type === 'error' || event.status === 'error'
-                          ? 'text-red-700'
+                          ? 'text-danger'
                           : event.type === 'approval'
-                            ? 'text-amber-700'
-                            : 'text-neutral-600'
+                            ? 'text-warning-ink'
+                            : 'text-muted'
                       }`}
                     >
                       {event.label}
@@ -420,25 +420,25 @@ function MessageRow({ message, controls = null }) {
       )}
 
       {message.running && steps.length === 0 && !controls?.approval && (
-        <p className="flex items-center gap-2.5 text-[14px] text-neutral-600">
-          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
+        <p className="flex w-fit items-center gap-2.5 rounded-full border border-line bg-card px-3.5 py-1.5 text-[14px] text-muted">
+          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-action/25 border-t-action" />
           Running command…
         </p>
       )}
 
       {message.paused && message.running && (
-        <p className="text-[14px] text-neutral-600">
+        <p className="w-fit max-w-full rounded-2xl border border-line bg-card px-3.5 py-1.5 text-[14px] text-muted">
           Paused. Neo waits between steps until you resume.
         </p>
       )}
 
       {controls?.approval && (
-        <div className="space-y-3 rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4">
-          <p className="text-[14px] font-semibold text-neutral-900">
+        <div className="space-y-3 rounded-2xl border border-warning bg-warning-tint px-5 py-4 shadow-card">
+          <p className="text-[14px] font-semibold text-ink">
             Confirmation needed: {controls.approval.label || 'sensitive action'}
           </p>
           {controls.approval.action && (
-            <p className="break-all font-mono text-[12px] text-neutral-600">
+            <p className="break-all font-mono text-[12px] text-ink">
               {JSON.stringify(controls.approval.action)}
             </p>
           )}
@@ -446,14 +446,14 @@ function MessageRow({ message, controls = null }) {
             <button
               type="button"
               onClick={controls.onApprove}
-              className="rounded-lg bg-neutral-900 px-4 py-2 text-[13px] font-medium text-white transition hover:bg-neutral-700"
+              className="rounded-lg bg-action px-4 py-2 text-[13px] font-medium text-on-accent transition hover:bg-action-hover"
             >
               Approve
             </button>
             <button
               type="button"
               onClick={controls.onDecline}
-              className="rounded-lg border border-neutral-300 bg-white px-4 py-2 text-[13px] font-medium text-neutral-800 transition hover:bg-neutral-100"
+              className="rounded-lg border border-line-strong bg-card px-4 py-2 text-[13px] font-medium text-ink transition hover:bg-selected"
             >
               Decline
             </button>
@@ -463,18 +463,18 @@ function MessageRow({ message, controls = null }) {
 
       {hasReply && (
         <div className="flex gap-4">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-[13px] font-bold text-white">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-action text-[13px] font-bold text-on-accent">
             N
           </div>
-          <div className="min-w-0 flex-1 space-y-4 pt-1">
+          <div className="min-w-0 flex-1 space-y-4">
             {message.answer && (
-              <p className="whitespace-pre-wrap break-words text-[16px] leading-7 text-neutral-800">
+              <p className="w-fit max-w-full whitespace-pre-wrap break-words rounded-2xl rounded-tl-sm border border-line bg-card px-4 py-2.5 text-[16px] leading-7 text-ink shadow-card">
                 {message.answer}
               </p>
             )}
 
             {message.error && (
-              <p className="break-words rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[14px] text-red-800">
+              <p className="break-words rounded-xl border border-danger/40 bg-danger-tint px-4 py-3 text-[14px] text-danger shadow-card">
                 {message.error}
               </p>
             )}
@@ -484,20 +484,20 @@ function MessageRow({ message, controls = null }) {
                 href={message.url}
                 target="_blank"
                 rel="noreferrer"
-                className="flex max-w-xl items-center gap-4 rounded-2xl border border-neutral-200 bg-white p-3 transition hover:border-neutral-400"
+                className="flex max-w-xl items-center gap-4 rounded-2xl border border-line bg-card p-3 shadow-card transition hover:border-line-strong"
               >
-                <span className="flex h-14 w-16 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                <span className="flex h-14 w-16 shrink-0 items-center justify-center rounded-xl bg-bubble text-warning">
                   <Icon name="globe" className="h-6 w-6" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-semibold text-neutral-900">
+                  <span className="block truncate text-[15px] font-semibold text-ink">
                     {message.title || message.url}
                   </span>
-                  <span className="block truncate text-[13px] text-neutral-500">
+                  <span className="block truncate text-[13px] text-muted">
                     {hostOf(message.url)}
                   </span>
                 </span>
-                <Icon name="external" className="mr-2 h-4 w-4 shrink-0 text-neutral-500" />
+                <Icon name="external" className="mr-2 h-4 w-4 shrink-0 text-muted" />
               </a>
             )}
 
@@ -506,7 +506,7 @@ function MessageRow({ message, controls = null }) {
                 href={message.screenshot}
                 target="_blank"
                 rel="noreferrer"
-                className="block w-fit max-w-full overflow-hidden rounded-xl border border-neutral-200"
+                className="block w-fit max-w-full overflow-hidden rounded-xl border border-line bg-card"
               >
                 <img
                   src={message.screenshot}
@@ -517,9 +517,9 @@ function MessageRow({ message, controls = null }) {
             )}
 
             {message.content && (!message.acted || !message.answer) && (
-              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3">
-                <p className="mb-1 text-[13px] font-semibold text-neutral-700">Page content</p>
-                <p className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-neutral-700">
+              <div className="rounded-xl border border-line bg-card px-4 py-3">
+                <p className="mb-1 text-[13px] font-semibold text-ink">Page content</p>
+                <p className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-ink">
                   {message.content}
                 </p>
               </div>
@@ -533,7 +533,7 @@ function MessageRow({ message, controls = null }) {
                     href={link.href}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3 py-1.5 text-xs text-neutral-700 transition hover:border-neutral-400"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-card px-3 py-1.5 text-xs text-ink transition hover:border-line-strong"
                   >
                     <Icon name="globe" className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">{link.text || link.href}</span>
@@ -567,7 +567,7 @@ export default function App() {
     } catch {
       // Storage unavailable.
     }
-    return 288
+    return 256
   })
   const [resizing, setResizing] = useState(false)
   const [modelOpen, setModelOpen] = useState(false)
@@ -1259,10 +1259,10 @@ export default function App() {
     .filter((group) => group.items.length > 0)
 
   const fieldClass =
-    'mt-1 w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-[13px] text-neutral-900 outline-none placeholder:text-neutral-500 focus:border-indigo-500'
+    'mt-1 w-full rounded-lg border border-line-strong bg-canvas px-2.5 py-2 text-[13px] text-ink outline-none placeholder:text-muted focus:border-action'
 
   const composer = (
-    <div className="relative rounded-2xl border border-neutral-200 bg-neutral-50 transition-colors focus-within:border-indigo-400">
+    <div className="relative rounded-2xl border border-line-strong bg-card shadow-card transition-colors focus-within:border-action">
       <label htmlFor="neo-command" className="sr-only">
         Command
       </label>
@@ -1287,7 +1287,7 @@ export default function App() {
                 : 'Ask anything or describe a browser task…'
           }
           spellCheck={false}
-          className="block w-full resize-none overflow-y-auto bg-transparent text-[16px] leading-6 text-neutral-900 placeholder:text-neutral-500"
+          className="block w-full resize-none overflow-y-auto bg-transparent text-[16px] leading-6 text-ink placeholder:text-muted"
         />
       </div>
 
@@ -1301,8 +1301,8 @@ export default function App() {
             title={listening ? 'Stop voice input' : 'Voice command (experimental)'}
             className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-40 sm:h-9 sm:w-9 ${
               listening
-                ? 'bg-indigo-600 text-white'
-                : 'text-neutral-600 hover:bg-neutral-200 hover:text-neutral-900'
+                ? 'bg-action text-on-accent'
+                : 'text-muted hover:bg-selected hover:text-ink'
             }`}
           >
             <Icon name="mic" className={`h-[18px] w-[18px] ${listening ? 'animate-pulse' : ''}`} />
@@ -1325,12 +1325,12 @@ export default function App() {
               disabled={Boolean(activeRun)}
               aria-label="Selected AI model"
               title="Change AI model"
-              className="inline-flex h-11 max-w-full items-center gap-3 rounded-lg border border-neutral-200 bg-white px-3 text-[14px] font-medium text-neutral-800 transition-colors hover:border-neutral-400 disabled:opacity-40 sm:h-9"
+              className="inline-flex h-11 max-w-full items-center gap-3 rounded-lg border border-line bg-card px-3 text-[14px] font-medium text-ink transition-colors hover:border-line-strong disabled:opacity-40 sm:h-9"
             >
               <span className="max-w-[180px] truncate">{aiConfig.model}</span>
               <Icon
                 name="chevronDown"
-                className={`h-3.5 w-3.5 shrink-0 text-neutral-500 transition-transform ${
+                className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform ${
                   modelOpen ? 'rotate-180' : ''
                 }`}
               />
@@ -1350,9 +1350,9 @@ export default function App() {
               return (
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setModelOpen(false)} />
-                  <div className="absolute bottom-full left-0 z-20 mb-2 w-72 rounded-xl border border-neutral-200 bg-white p-4 shadow-lg sm:w-80">
-                    <p className="mb-3 text-[14px] font-semibold text-neutral-900">AI provider</p>
-                    <label className="mb-3 block text-[12px] text-neutral-600">
+                  <div className="absolute bottom-full left-0 z-20 mb-2 w-72 rounded-xl border border-line-strong bg-card p-4 shadow-lg sm:w-80">
+                    <p className="mb-3 text-[14px] font-semibold text-ink">AI provider</p>
+                    <label className="mb-3 block text-[12px] text-muted">
                       Provider
                       <select
                         value={aiDraft.provider}
@@ -1364,7 +1364,7 @@ export default function App() {
                         ))}
                       </select>
                     </label>
-                    <label className="mb-3 block text-[12px] text-neutral-600">
+                    <label className="mb-3 block text-[12px] text-muted">
                       Base URL
                       <input
                         value={aiDraft.baseUrl}
@@ -1376,7 +1376,7 @@ export default function App() {
                         className={fieldClass}
                       />
                     </label>
-                    <label className="mb-3 block text-[12px] text-neutral-600">
+                    <label className="mb-3 block text-[12px] text-muted">
                       Model
                       <input
                         list="neo-ai-models"
@@ -1395,7 +1395,7 @@ export default function App() {
                       )}
                     </label>
                     {aiDraft.provider === 'crowllm' && (
-                      <label className="mb-3 block text-[12px] text-neutral-600">
+                      <label className="mb-3 block text-[12px] text-muted">
                         Fallback models
                         <input
                           value={aiDraft.fallbackModels}
@@ -1411,14 +1411,14 @@ export default function App() {
                       </label>
                     )}
                     {aiDraft.provider !== 'ollama' && (
-                      <label className="block text-[12px] text-neutral-600">
+                      <label className="block text-[12px] text-muted">
                         <span className="flex items-center justify-between">
                           <span>API key</span>
                           {selectedMeta?.apiKeySource === 'config' && (
                             <button
                               type="button"
                               onClick={() => saveAiSettings({ apiKey: '', clearApiKey: true })}
-                              className="text-[12px] text-neutral-600 hover:text-neutral-900"
+                              className="text-[12px] text-muted hover:text-ink"
                             >
                               Clear
                             </button>
@@ -1444,7 +1444,7 @@ export default function App() {
                         onClick={async () => {
                           if (await saveAiSettings()) setModelOpen(false)
                         }}
-                        className="rounded-lg bg-neutral-900 px-4 py-2 text-[13px] font-medium text-white hover:bg-neutral-700"
+                        className="rounded-lg bg-action px-4 py-2 text-[13px] font-medium text-on-accent hover:bg-action-hover"
                       >
                         Save
                       </button>
@@ -1452,13 +1452,13 @@ export default function App() {
                         type="button"
                         onClick={testAi}
                         disabled={testing}
-                        className="rounded-lg border border-neutral-300 px-4 py-2 text-[13px] font-medium text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
+                        className="rounded-lg border border-line-strong px-4 py-2 text-[13px] font-medium text-ink hover:bg-selected disabled:opacity-50"
                       >
                         {testing ? 'Testing…' : 'Test'}
                       </button>
                     </div>
                     {aiTest && (
-                      <p className="mt-3 break-words text-[12px] leading-5 text-neutral-600">
+                      <p className="mt-3 break-words text-[12px] leading-5 text-muted">
                         {aiTest}
                       </p>
                     )}
@@ -1476,7 +1476,7 @@ export default function App() {
             disabled={stopping}
             aria-label="Stop command"
             title="Stop command"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-neutral-900 text-white transition-colors hover:bg-neutral-700 disabled:opacity-50 sm:h-10 sm:w-10"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-sumi text-on-accent transition-colors hover:bg-ink disabled:opacity-50 sm:h-10 sm:w-10"
           >
             <Icon name="stop" className="h-3.5 w-3.5" />
           </button>
@@ -1486,38 +1486,39 @@ export default function App() {
             onClick={send}
             disabled={!input.trim()}
             aria-label="Send command"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white transition-colors hover:bg-indigo-700 disabled:bg-neutral-200 disabled:text-neutral-500 sm:h-10 sm:w-10"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-action text-on-accent transition-colors hover:bg-action-hover disabled:bg-selected disabled:text-muted sm:h-10 sm:w-10"
           >
             <Icon name="arrowUp" className="h-5 w-5" />
           </button>
         )}
       </div>
-      {voiceNotice && <p className="px-5 pb-3 text-[13px] text-neutral-600">{voiceNotice}</p>}
+      {voiceNotice && <p className="px-5 pb-3 text-[13px] text-muted">{voiceNotice}</p>}
     </div>
   )
 
   return (
     <div
-      className={`relative flex h-screen overflow-hidden bg-white text-neutral-900 ${
+      className={`relative flex h-screen overflow-hidden bg-panel text-ink lg:p-[7px] ${
         resizing ? 'select-none' : ''
       }`}
     >
+      <div aria-hidden="true" className="ink-frame hidden lg:block" />
       {sidebarOpen && (
         <>
           <div
-            className="fixed inset-0 z-30 bg-black/40 lg:hidden"
+            className="fixed inset-0 z-30 bg-sumi/40 lg:hidden"
             onClick={() => setSidebarOpen(false)}
           />
           <aside
-            className="fixed inset-y-0 left-0 z-40 flex max-w-[85vw] shrink-0 flex-col border-r border-neutral-200 bg-neutral-50 lg:relative"
+            className="fixed inset-y-0 left-0 z-40 flex max-w-[85vw] shrink-0 paper-grain flex-col border-r border-line bg-panel lg:relative"
             style={{ width: sidebarWidth }}
           >
-            <div className="flex h-[70px] shrink-0 items-center gap-3 border-b border-neutral-200 px-5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white">
+            <div className="flex h-[70px] shrink-0 items-center gap-3 border-b border-line px-5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-action text-on-accent">
                 <Icon name="layers" className="h-5 w-5" />
               </span>
               <span className="text-[18px] font-bold">NEO</span>
-              <span className="rounded bg-indigo-100 px-2 py-0.5 font-mono text-[12px] font-semibold text-indigo-700">
+              <span className="rounded bg-selected px-2 py-0.5 font-mono text-[12px] font-semibold text-action">
                 AGENT
               </span>
               <button
@@ -1525,7 +1526,7 @@ export default function App() {
                 onClick={() => setSidebarOpen(false)}
                 aria-label="Close chat history"
                 title="Close chat history"
-                className="ml-auto rounded-lg p-2 text-neutral-600 hover:bg-neutral-200 hover:text-neutral-900"
+                className="ml-auto rounded-lg p-2 text-muted hover:bg-selected hover:text-ink"
               >
                 <Icon name="collapse" className="h-5 w-5" />
               </button>
@@ -1535,7 +1536,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={startNewChat}
-                className="flex h-10 w-full items-center justify-center gap-2.5 rounded-lg bg-neutral-900 text-[14px] font-semibold text-white transition hover:bg-neutral-700"
+                className="flex h-10 w-full items-center justify-center gap-2.5 rounded-lg bg-cta text-[19px] font-bold text-on-accent shadow-card transition hover:bg-cta-hover"
               >
                 <Icon name="plus" className="h-4 w-4" />
                 New Task
@@ -1543,7 +1544,7 @@ export default function App() {
               <div className="relative">
                 <Icon
                   name="search"
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500"
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
                 />
                 <input
                   type="search"
@@ -1551,20 +1552,20 @@ export default function App() {
                   onChange={(event) => setChatQuery(event.target.value)}
                   aria-label="Search chats"
                   placeholder="Search chats…"
-                  className="h-9 w-full rounded-lg border border-neutral-200 bg-white pl-9 pr-3 text-[13px] outline-none placeholder:text-neutral-500 focus:border-indigo-400"
+                  className="h-9 w-full rounded-lg border border-line bg-card pl-9 pr-3 text-[13px] outline-none placeholder:uppercase placeholder:tracking-wide placeholder:text-muted focus:border-action"
                 />
               </div>
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4">
               {chatGroups.length === 0 && (
-                <p className="px-2.5 py-5 text-[13px] text-neutral-600">
+                <p className="px-2.5 py-5 text-[13px] text-muted">
                   {query ? 'No matching chats.' : 'No chats yet.'}
                 </p>
               )}
               {chatGroups.map((group) => (
                 <section key={group.name}>
-                  <h2 className="px-2.5 pb-2 pt-5 text-[12px] font-semibold text-neutral-500">
+                  <h2 className="px-2.5 pb-2 pt-5 text-[11px] font-bold uppercase tracking-wider text-ink">
                     {group.name}
                   </h2>
                   <ul className="space-y-1">
@@ -1578,8 +1579,8 @@ export default function App() {
                           aria-current={isActive ? 'true' : undefined}
                           className={`group relative flex items-center rounded-lg border transition ${
                             isActive
-                              ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
-                              : 'border-transparent text-neutral-700 hover:bg-neutral-200/60'
+                              ? 'border-transparent bg-selected text-action shadow-[inset_4px_0_0_var(--color-action)]'
+                              : 'border-transparent text-ink hover:bg-selected/60'
                           }`}
                         >
                           {chat.id === editingId ? (
@@ -1593,7 +1594,7 @@ export default function App() {
                                 if (event.key === 'Enter') commitRename(chat.id)
                                 if (event.key === 'Escape') setEditingId(null)
                               }}
-                              className="w-full rounded-lg bg-white px-3 py-2.5 text-[14px] text-neutral-900 outline-none"
+                              className="w-full rounded-lg bg-card px-3 py-2.5 text-[14px] text-ink outline-none"
                             />
                           ) : (
                             <>
@@ -1604,11 +1605,13 @@ export default function App() {
                               >
                                 <span className="flex w-4 shrink-0 justify-center">
                                   {isRunning ? (
-                                    <Icon name="play" filled className="h-3 w-3 text-indigo-600" />
+                                    <Icon name="play" filled className="h-3 w-3 text-action" />
                                   ) : failed ? (
-                                    <span className="font-bold text-amber-600">!</span>
+                                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-warning text-[11px] font-bold text-ink">!</span>
                                   ) : (
-                                    <Icon name="check" className="h-3.5 w-3.5 text-emerald-600" />
+                                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-success/20 text-success-ink">
+                                      <Icon name="check" className="h-3 w-3" />
+                                    </span>
                                   )}
                                 </span>
                                 <span className={`truncate ${isActive ? 'font-semibold' : ''}`}>
@@ -1621,7 +1624,7 @@ export default function App() {
                                   onClick={() => togglePin(chat.id)}
                                   title={chat.pinned ? 'Unpin chat' : 'Pin chat'}
                                   aria-label={chat.pinned ? 'Unpin chat' : 'Pin chat'}
-                                  className="rounded-md p-1.5 text-neutral-600 hover:bg-white hover:text-neutral-900"
+                                  className="rounded-md p-1.5 text-muted hover:bg-card hover:text-ink"
                                 >
                                   <Icon name="pin" filled={Boolean(chat.pinned)} className="h-3.5 w-3.5" />
                                 </button>
@@ -1630,7 +1633,7 @@ export default function App() {
                                   onClick={() => startRename(chat)}
                                   title="Rename chat"
                                   aria-label="Rename chat"
-                                  className="rounded-md p-1.5 text-neutral-600 hover:bg-white hover:text-neutral-900"
+                                  className="rounded-md p-1.5 text-muted hover:bg-card hover:text-ink"
                                 >
                                   <Icon name="pencil" className="h-3.5 w-3.5" />
                                 </button>
@@ -1639,7 +1642,7 @@ export default function App() {
                                   onClick={() => deleteChat(chat.id)}
                                   title="Delete chat"
                                   aria-label="Delete chat"
-                                  className="rounded-md p-1.5 text-neutral-600 hover:bg-white hover:text-red-700"
+                                  className="rounded-md p-1.5 text-muted hover:bg-card hover:text-danger"
                                 >
                                   <Icon name="trash" className="h-3.5 w-3.5" />
                                 </button>
@@ -1654,10 +1657,10 @@ export default function App() {
               ))}
             </div>
 
-            <div className="border-t border-neutral-200 px-4 py-3">
+            <div className="border-t border-line px-4 py-3">
               <p
                 title="Chat history is saved in this browser."
-                className="flex items-center gap-2.5 px-2 py-2 text-[13px] text-neutral-600"
+                className="flex items-center gap-2.5 px-2 py-2 text-[13px] text-muted"
               >
                 <Icon name="info" />
                 Saved locally
@@ -1668,7 +1671,7 @@ export default function App() {
                   if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
                   setHistoryOpen(true)
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[14px] text-neutral-800 hover:bg-neutral-200"
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[14px] text-ink hover:bg-selected"
               >
                 <Icon name="history" />
                 Task history
@@ -1680,7 +1683,7 @@ export default function App() {
                   if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
                   setModelOpen(true)
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[14px] text-neutral-800 hover:bg-neutral-200 disabled:opacity-40"
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[14px] text-ink hover:bg-selected disabled:opacity-40"
               >
                 <Icon name="settings" />
                 Settings
@@ -1697,22 +1700,22 @@ export default function App() {
               onPointerUp={endResize}
               onLostPointerCapture={endResize}
               className={`absolute right-0 top-0 z-20 h-full w-2 translate-x-1/2 cursor-col-resize touch-none transition ${
-                resizing ? 'bg-indigo-300' : 'bg-transparent hover:bg-indigo-200'
+                resizing ? 'bg-action/40' : 'bg-transparent hover:bg-action/20'
               }`}
             />
           </aside>
         </>
       )}
 
-      <main className="relative flex min-w-0 flex-1 flex-col bg-white">
-        <header className="flex min-h-[70px] shrink-0 items-center gap-3 border-b border-neutral-200 px-4 py-3 sm:px-6">
+      <main className="relative flex min-w-0 flex-1 flex-col bg-canvas">
+        <header className="paper-grain flex min-h-[70px] shrink-0 items-center gap-3 border-b border-line bg-panel px-4 py-3 sm:px-6">
           {!sidebarOpen && (
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
               aria-label="Open chat history"
               title="Open chat history"
-              className="rounded-lg p-2 text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+              className="rounded-lg p-2 text-muted hover:bg-selected hover:text-ink"
             >
               <Icon name="menu" className="h-5 w-5" />
             </button>
@@ -1725,19 +1728,19 @@ export default function App() {
               <span
                 className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-0.5 text-[13px] font-medium ${
                   connected
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : 'border-neutral-300 bg-neutral-100 text-neutral-600'
+                    ? 'border-success/40 bg-success/15 text-success-ink'
+                    : 'border-line-strong bg-card text-muted'
                 }`}
               >
                 <span
-                  className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-neutral-400'}`}
+                  className={`h-2 w-2 rounded-full ${connected ? 'bg-success' : 'bg-muted'}`}
                 />
                 {connected ? 'Connected' : 'Offline'}
               </span>
             </div>
             {runControls && (
               <div className="flex flex-wrap items-center gap-2 text-[13px]">
-                <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-mono text-indigo-700">
+                <span className="rounded-md border border-running-ink/20 bg-running px-2.5 py-1 font-mono text-running-ink">
                   {runControls.approval
                     ? 'Waiting for approval'
                     : runControls.paused
@@ -1749,7 +1752,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={runControls.paused ? runControls.onResume : runControls.onPause}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 py-1 font-medium hover:bg-neutral-100"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-card px-2.5 py-1 font-medium hover:bg-selected"
                 >
                   <Icon name={runControls.paused ? 'play' : 'pause'} className="h-3.5 w-3.5" />
                   {runControls.paused ? 'Resume' : 'Pause'}
@@ -1758,7 +1761,7 @@ export default function App() {
                   type="button"
                   onClick={runControls.onStop}
                   disabled={stopping}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 px-2.5 py-1 font-medium hover:bg-neutral-100 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-card px-2.5 py-1 font-medium hover:bg-selected disabled:opacity-50"
                 >
                   <Icon name="stop" className="h-3.5 w-3.5" />
                   {stopping ? 'Stopping…' : 'Stop'}
@@ -1771,7 +1774,7 @@ export default function App() {
             onClick={() => setPanelOpen((open) => !open)}
             aria-expanded={panelOpen}
             aria-label="Live Panel"
-            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-3 text-[14px] font-medium text-neutral-800 hover:bg-neutral-100"
+            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-line-strong bg-card px-3 text-[14px] font-medium text-ink hover:bg-selected"
           >
             <Icon name="panel" />
             <span className="hidden sm:inline">Live Panel</span>
@@ -1779,7 +1782,7 @@ export default function App() {
         </header>
 
         {activeRun && activeRun.chatId !== activeChatId && (
-          <div className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-[13px] text-neutral-800 sm:px-6">
+          <div className="flex items-center justify-between gap-3 border-b border-warning/50 bg-warning-tint px-4 py-2.5 text-[13px] text-ink sm:px-6">
             <span>
               {serverState?.approval
                 ? 'A task needs your approval.'
@@ -1788,7 +1791,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => selectChat(activeRun.chatId)}
-              className="shrink-0 rounded-md border border-neutral-300 bg-white px-3 py-1 font-medium hover:bg-neutral-100"
+              className="shrink-0 rounded-md border border-line-strong bg-card px-3 py-1 font-medium hover:bg-selected"
             >
               View task
             </button>
@@ -1797,8 +1800,9 @@ export default function App() {
 
         {hasMessages ? (
           <>
+            <div className="chat-scene flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 overflow-y-auto">
-              <div className="mx-auto w-full max-w-[888px] space-y-7 px-4 py-8 sm:px-6">
+              <div className="mx-auto w-full max-w-[696px] space-y-7 px-4 py-8 sm:px-6">
                 {activeChat.messages.map((message) => (
                   <MessageRow
                     key={message.id}
@@ -1809,13 +1813,14 @@ export default function App() {
                 <div ref={endRef} />
               </div>
             </div>
-            <div className="border-t border-neutral-200 px-4 py-5 sm:px-6">
-              <div className="mx-auto w-full max-w-[840px]">{composer}</div>
+            </div>
+            <div className="paper-grain border-t border-line px-4 py-5 sm:px-6">
+              <div className="mx-auto w-full max-w-[648px]">{composer}</div>
             </div>
           </>
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center px-4 sm:px-6">
-            <div className="w-full max-w-[840px] translate-y-[7vh]">
+          <div className="chat-scene flex flex-1 flex-col items-center justify-center px-4 sm:px-6">
+            <div className="w-full max-w-[648px] translate-y-[7vh]">
               <h2 className="mb-6 text-center text-2xl font-semibold tracking-tight sm:text-3xl">
                 What&apos;s on your mind today?
               </h2>
@@ -1839,53 +1844,53 @@ export default function App() {
       {panelOpen && (
         <>
           <div
-            className="fixed inset-0 z-30 bg-black/40 xl:hidden"
+            className="fixed inset-0 z-30 bg-sumi/40 xl:hidden"
             onClick={() => setPanelOpen(false)}
           />
           <aside
             aria-label="Live browser"
-            className="fixed inset-y-0 right-0 z-40 flex w-[400px] max-w-[90vw] shrink-0 flex-col border-l border-neutral-200 bg-neutral-50 xl:relative"
+            className="fixed inset-y-0 right-0 z-40 flex w-[320px] max-w-[90vw] 2xl:w-[400px] paper-grain shrink-0 flex-col border-l border-line bg-panel xl:relative"
           >
-            <div className="flex h-[70px] shrink-0 items-center gap-2.5 border-b border-neutral-200 px-5">
+            <div className="flex h-[70px] shrink-0 items-center gap-2.5 border-b border-line px-5">
               <span
                 className={`h-2.5 w-2.5 rounded-full ${
-                  previewSrc && previewLive ? 'bg-emerald-500' : 'bg-neutral-300'
+                  previewSrc && previewLive ? 'bg-success' : 'bg-line-strong'
                 }`}
               />
-              <h2 className="text-[14px] font-semibold">Live browser</h2>
+              <h2 className="text-[13px] font-bold uppercase tracking-wider">Live browser</h2>
               <button
                 type="button"
                 onClick={() => setPanelOpen(false)}
                 aria-label="Close live panel"
-                className="ml-auto rounded-lg p-2 text-neutral-600 hover:bg-neutral-200 hover:text-neutral-900"
+                className="ml-auto rounded-lg p-2 text-muted hover:bg-selected hover:text-ink"
               >
                 <Icon name="x" className="h-5 w-5" />
               </button>
             </div>
 
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
-              <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white">
-                <div className="border-b border-neutral-200 bg-neutral-100 p-2">
-                  <p className="truncate rounded-md border border-neutral-200 bg-white px-3 py-1.5 font-mono text-[12px] text-neutral-600">
+              <div className="overflow-hidden rounded-xl border border-line-strong bg-card shadow-card">
+                <div className="border-b border-line bg-panel p-2">
+                  <p className="truncate rounded-md border border-line bg-card px-3 py-1.5 font-mono text-[12px] text-muted">
                     {pageUrl ? pageUrl.replace(/^https?:\/\/(www\.)?/, '') : 'No page open'}
                   </p>
                 </div>
                 {previewSrc ? (
-                  <div className="relative bg-neutral-900">
+                  <div className="relative bg-sumi">
                     <img
                       src={previewSrc}
                       alt="Live browser preview"
                       className="max-h-[420px] w-full object-contain object-top"
                     />
                     {previewLive && (
-                      <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-md bg-black/75 px-2 py-0.5 text-[11px] font-medium text-white">
-                        <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+                      <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-md bg-sumi/85 px-2 py-0.5 text-[11px] font-medium text-on-accent">
+                        <span className="h-1.5 w-1.5 rounded-full bg-success" />
                         Live
                       </span>
                     )}
                   </div>
                 ) : (
-                  <p className="px-5 py-14 text-center text-[13px] leading-5 text-neutral-600">
+                  <p className="px-5 py-14 text-center text-[13px] leading-5 text-muted">
                     {previewError ||
                       (browsing && runChatId === activeChatId
                         ? 'Connecting live preview…'
@@ -1896,7 +1901,7 @@ export default function App() {
 
               {(runControls || pageUrl) && (
                 <section>
-                  <h3 className="mb-2.5 text-[13px] font-semibold text-neutral-600">
+                  <h3 className="mb-2.5 text-[12px] font-bold uppercase tracking-wider text-ink">
                     Quick controls
                   </h3>
                   <div className="flex gap-2.5">
@@ -1904,7 +1909,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={runControls.paused ? runControls.onResume : runControls.onPause}
-                        className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white text-[14px] font-medium hover:border-neutral-400"
+                        className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-line-strong bg-card text-[14px] font-medium hover:bg-selected"
                       >
                         <Icon name={runControls.paused ? 'play' : 'pause'} />
                         {runControls.paused ? 'Resume' : 'Pause'}
@@ -1915,7 +1920,7 @@ export default function App() {
                         href={pageUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-neutral-200 bg-white text-[14px] font-medium hover:border-neutral-400"
+                        className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-line-strong bg-card text-[14px] font-medium hover:bg-selected"
                       >
                         <Icon name="external" />
                         Open External
@@ -1927,7 +1932,7 @@ export default function App() {
 
               {visitedUrls.length > 0 && (
                 <section>
-                  <h3 className="mb-2.5 text-[13px] font-semibold text-neutral-600">
+                  <h3 className="mb-2.5 text-[12px] font-bold uppercase tracking-wider text-ink">
                     Visited pages ({visitedUrls.length})
                   </h3>
                   <ul className="space-y-2">
@@ -1938,15 +1943,15 @@ export default function App() {
                           target="_blank"
                           rel="noreferrer"
                           title={url}
-                          className={`flex items-center gap-2.5 rounded-lg border bg-white px-3 py-2.5 font-mono text-[13px] hover:border-neutral-400 ${
+                          className={`flex items-center gap-2.5 rounded-lg border bg-card px-3 py-2.5 font-mono text-[13px] hover:border-line-strong ${
                             index === 0
-                              ? 'border-indigo-200 text-indigo-700'
-                              : 'border-neutral-200 text-neutral-700'
+                              ? 'border-action/40 text-action'
+                              : 'border-line text-ink'
                           }`}
                         >
                           <span
                             className={`h-2 w-2 shrink-0 rounded-full ${
-                              index === 0 ? 'bg-indigo-500' : 'bg-neutral-400'
+                              index === 0 ? 'bg-action' : 'bg-line-strong'
                             }`}
                           />
                           <span className="truncate">
