@@ -180,7 +180,15 @@ async function requestApproval(action, sensitive, label = '') {
       resolve(verdict);
     };
     entry.settle = settle;
-    entry.timer = setTimeout(() => settle('rejected'), APPROVAL_TIMEOUT_MS);
+    // Timeout is a rejection like any other: route it through resolveApproval
+    // while the entry is still pending, so the task leaves waiting_approval.
+    entry.timer = setTimeout(() => {
+      if (current?.pendingApproval === entry) {
+        resolveApproval('rejected');
+      } else {
+        settle('rejected');
+      }
+    }, APPROVAL_TIMEOUT_MS);
     current.pendingApproval = entry;
     current.status = STATUS.WAITING;
   });

@@ -8,7 +8,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const { runCommand, openApp, closeBrowser, StopError } = require('./automation');
 const { runAgentCommand } = require('./agentEngine');
-const { runChatMessage } = require('./chatEngine');
+const { runChatMessage, splitCommandLines } = require('./chatEngine');
 const { describeAIAction } = require('./aiPlan');
 const { takeScreenshot, isTaskTabClosed, startPreview, stopPreview, isPreviewActive } = require('./controller');
 const taskManager = require('./taskManager');
@@ -129,7 +129,7 @@ app.post('/api/run', async (req, res) => {
     ? req.body.history
         .filter((entry) => entry && (entry.role === 'user' || entry.role === 'assistant') && typeof entry.text === 'string')
         .slice(-12)
-        .map((entry) => ({ role: entry.role, text: entry.text.slice(0, 6000) }))
+        .map((entry) => ({ role: entry.role, text: entry.text.slice(0, 1500) }))
     : [];
   const task = taskManager.startTask({ command, mode: requestedMode });
   taskManager.setStatus(taskManager.STATUS.PLANNING);
@@ -153,17 +153,96 @@ app.post('/api/run', async (req, res) => {
 
     const approveAction = async (action, sensitive) => {
       const label = describeAIAction(action);
-      // Register the request before broadcasting so the broadcast includes it.
-      const pending = taskManager.requestApproval(action, sensitive, label);
+
+      const pendingApproval = taskManager.requestApproval(action, sensitive, label);
+
+      // Broadcast only once pendingApproval is registered, so the UI receives
+      // the prompt while the run is actually waiting on it.
       broadcastState();
-      const verdict = await pending;
-      broadcastState();
-      return verdict;
+
+      try {
+        return await pendingApproval;
+      } finally {
+        broadcastState();
+      }
     };
     const hooks = { appUrl: APP_URL, onStep, onPlan, onEvent: pushEvent, shouldStop, isPaused: taskManager.waitWhilePaused, approveAction };
 
     let result;
-    if (requestedMode === 'task') {
+    const commandLines = splitCommandLines(command);
+    if (commandLines) {
+      // Several pasted commands: run each line as its own task, in order,
+      // sharing one timeline/steps list. Stops at the first failure and
+      // says which tasks were not run.
+      const aggSteps = [];
+      const aggPlan = [];
+      const aggLinks = [];
+      const answers = [];
+      let last = null;
+      let allCompleted = true;
+      let failedAt = null;
+      let runningHistory = [...history];
+      for (let i = 0; i < commandLines.length; i += 1) {
+        if (shouldStop()) throw new StopError();
+        const offset = aggSteps.length;
+        const stepHooks = {
+          onStep: (label, index) => {
+            const steps = taskManager.getTask()?.steps || [];
+            steps[offset + index] = label;
+            taskManager.setSteps(steps, offset + index);
+            broadcastState();
+          },
+          onPlan: (labels) => {
+            const steps = [...aggSteps.slice(0, offset), ...labels];
+            aggSteps.length = 0;
+            aggSteps.push(...steps);
+            taskManager.setSteps(steps);
+            broadcastState();
+          },
+        };
+        const lineHooks = { ...hooks, ...stepHooks };
+        let lineResult;
+        if (requestedMode === 'task') {
+          lineResult = await runAgentCommand(commandLines[i], { ...lineHooks, memory: taskManager.getHistory() });
+        } else if (requestedMode === 'chat') {
+          lineResult = await runChatMessage(commandLines[i], { ...lineHooks, history: runningHistory, memory: taskManager.getHistory() });
+        } else {
+          lineResult = await runCommand(commandLines[i], { appUrl: APP_URL, onStep: stepHooks.onStep, shouldStop });
+        }
+        aggSteps.splice(offset, aggSteps.length - offset, ...(lineResult.steps || []));
+        taskManager.setSteps([...aggSteps]);
+        broadcastState();
+        aggPlan.push(...(lineResult.plan || []));
+        aggLinks.push(...(lineResult.links || []));
+        answers.push(`${i + 1}. ${String(lineResult.answer || '').trim()}`);
+        runningHistory = [
+          ...runningHistory,
+          { role: 'user', text: commandLines[i] },
+          { role: 'assistant', text: String(lineResult.answer || '') },
+        ].slice(-12);
+        last = lineResult;
+        if (lineResult.completed === false) {
+          allCompleted = false;
+          failedAt = { index: i, line: commandLines[i], remaining: commandLines.length - i - 1 };
+          break;
+        }
+      }
+      const failedNote = failedAt
+        ? `\nStopped at task ${failedAt.index + 1} ("${failedAt.line}"); ${failedAt.remaining} task(s) were not run.`
+        : '';
+      result = {
+        ...(last || {}),
+        answer: `${answers.join('\n')}${failedNote}`,
+        steps: [...aggSteps],
+        plan: aggPlan,
+        links: aggLinks,
+        title: last?.title || '',
+        url: last?.url || '',
+        acted: aggSteps.length > 0,
+        completed: allCompleted,
+        mode: last?.mode || requestedMode,
+      };
+    } else if (requestedMode === 'task') {
       result = await runAgentCommand(command, { ...hooks, memory: taskManager.getHistory() });
     } else if (requestedMode === 'chat') {
       result = await runChatMessage(command, { ...hooks, history, memory: taskManager.getHistory() });

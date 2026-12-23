@@ -64,6 +64,13 @@ function sanitizePatch(patch) {
     if (model && model.length <= 120) out.model = model;
   }
 
+  if (Array.isArray(patch.fallbackModels)) {
+    out.fallbackModels = patch.fallbackModels
+      .filter((m) => typeof m === 'string' && m.trim().length > 0 && m.trim().length <= 120)
+      .map((m) => m.trim())
+      .slice(0, 4);
+  }
+
   if (patch.apiKeys && typeof patch.apiKeys === 'object' && !Array.isArray(patch.apiKeys)) {
     out.apiKeys = {};
     for (const k of PROVIDER_IDS) {
@@ -304,6 +311,46 @@ function toolCallToDecision(call) {
   };
 }
 
+// Some local models print a tool call as JSON text instead of using native
+// tool_calls: {"name":"search","arguments":{"query":"..."}} (possibly inside
+// <tool_call> tags or a code fence). Those must execute like a real call, not
+// be shown to the user as the final answer. Only known tool names qualify.
+function parseToolCallJson(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  let parsed;
+  try {
+    parsed = extractJson(raw);
+  } catch {
+    return null;
+  }
+  if (Array.isArray(parsed)) parsed = parsed[0];
+  if (!parsed || typeof parsed !== 'object') return null;
+  if (Array.isArray(parsed.tool_calls) && parsed.tool_calls[0]) parsed = parsed.tool_calls[0];
+  const fn = parsed.function && typeof parsed.function === 'object' ? parsed.function : null;
+  let name = String(parsed.name || parsed.tool || fn?.name || '').trim();
+  let args = parsed.arguments ?? parsed.args ?? parsed.parameters ?? fn?.arguments ?? fn?.args;
+  // Also recognize the decision-protocol shape {"action":"click","target":"…"}
+  // printed as text: execute it instead of showing raw JSON as the answer.
+  if (!name && typeof parsed.action === 'string') {
+    name = parsed.action.trim();
+    const rest = { ...parsed };
+    delete rest.action;
+    const nested = rest.arguments && typeof rest.arguments === 'object' ? rest.arguments : null;
+    delete rest.arguments;
+    delete rest.args;
+    args = nested ? { ...rest, ...nested } : rest;
+  }
+  if (!name) return null;
+  const known = new Set(toProviderTools().map((tool) => tool.function?.name || tool.name));
+  if (!known.has(name)) return null;
+  if (typeof args === 'string') {
+    try { args = JSON.parse(args); } catch { args = {}; }
+  }
+  if (!args || typeof args !== 'object' || Array.isArray(args)) args = {};
+  return { name, args };
+}
+
 function parsedToDecision(parsed) {
   if (parsed && typeof parsed === 'object') {
     if (parsed.decision === 'done') {
@@ -323,6 +370,24 @@ function parsedToDecision(parsed) {
       return { decision: 'act', action: merged, reason: String(parsed.reason || '').slice(0, 300) };
     }
   }
+  return null;
+}
+
+// Recover a decision from raw model text in ANY shape it was printed:
+// native-style tool-call JSON, decision-protocol JSON, or a textual call
+// like scroll(direction="down"). Used by fallbacks that would otherwise
+// show raw JSON to the user as the final answer.
+function textToDecision(text) {
+  const call = parseToolCallJson(text);
+  if (call) return toolCallToDecision(call);
+  try {
+    const decision = parsedToDecision(extractJson(text));
+    if (decision) return decision;
+  } catch {
+    // Not JSON — try the textual call shape below.
+  }
+  const echo = parseToolEcho(text);
+  if (echo) return { decision: 'act', action: echo, reason: '' };
   return null;
 }
 
@@ -358,15 +423,22 @@ async function decideNextAction(messages, { config = loadConfig(), shouldStop = 
     // A prose answer with no tool call is a normal conversational reply.
     if (conversational && result?.text && result.text.trim()) {
       const text = result.text.trim();
-      const looksLikeProtocol = /^\s*\{/.test(text) && (text.includes('"action"') || text.includes('"decisions"') || text.includes('"decision"'));
-      // Some models (qwen2.5 under Ollama especially) emit a call as TEXT
-      // instead of a native tool_call: "scroll(down)", "scroll(direction=\"down\")".
-      // Treat it as the call the model meant, rather than a reply. A quoted
-      // string of prose must not be misread, so only exact single-call shapes
-      // qualify and anything ending in sentence punctuation is rejected.
+      // Models (qwen2.5 under Ollama especially) often emit the call as TEXT
+      // instead of a native tool_call: {"name":"search","arguments":{...}} or
+      // "scroll(direction=\"down\")". Treat either as the call meant.
+      const textCall = parseToolCallJson(text);
+      if (textCall) return toolCallToDecision(textCall);
       const echo = parseToolEcho(text);
       if (echo) return { decision: 'act', action: echo, reason: '' };
+      const looksLikeProtocol = /^\s*\{/.test(text) && (text.includes('"action"') || text.includes('"decisions"') || text.includes('"decision"'));
       if (!looksLikeProtocol) {
+        // JSON-protocol action wrapped in a fence or one line of prose.
+        try {
+          const decision = parsedToDecision(extractJson(text));
+          if (decision) return decision;
+        } catch {
+          // Plain conversational reply.
+        }
         return { kind: 'reply', message: text };
       }
     }
@@ -375,6 +447,8 @@ async function decideNextAction(messages, { config = loadConfig(), shouldStop = 
   // The model answered with text (or nothing). Try to parse a JSON decision
   // directly from it first — this is the common case for JSON-only servers.
   if (result?.text) {
+    const textCall = parseToolCallJson(result.text);
+    if (textCall) return toolCallToDecision(textCall);
     try {
       const decision = parsedToDecision(extractJson(result.text));
       if (decision) return decision;
@@ -386,6 +460,8 @@ async function decideNextAction(messages, { config = loadConfig(), shouldStop = 
   // Exactly one fallback request in strict JSON mode. (Previously this path
   // could fire twice on prose answers, doubling latency on local models.)
   const retry = await chatWithProvider(messages, { config, timeoutMs: config.planTimeoutMs, shouldStop, json: true });
+  const retryCall = parseToolCallJson(retry.text);
+  if (retryCall) return toolCallToDecision(retryCall);
   const decision = parsedToDecision(extractJson(retry.text));
   if (decision) return decision;
   throw new Error('The AI returned an unexpected decision format.');
@@ -452,6 +528,8 @@ module.exports = {
   planCommand,
   replanCommand,
   decideNextAction,
+  parseToolCallJson,
+  textToDecision,
   chatReply,
   finalizeResponse,
   testConnection,

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
 
+import { ModeSelector, TaskHistory } from './components/NeoWorkspace'
+
 const STORAGE_KEY = 'neo.chats.v1'
 
 const DEFAULT_PROVIDERS = [
@@ -9,9 +11,16 @@ const DEFAULT_PROVIDERS = [
   { id: 'openaicompatible', label: 'OpenAI-compatible (custom)', defaultBaseUrl: '', defaultModel: 'gpt-4o-mini', requiresApiKey: false },
   { id: 'anthropic', label: 'Anthropic (Claude)', defaultBaseUrl: 'https://api.anthropic.com', defaultModel: 'claude-3-5-sonnet-latest', requiresApiKey: true },
   { id: 'gemini', label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', defaultModel: 'gemini-3.1-flash-lite', requiresApiKey: true },
+  { id: 'crowllm', label: 'CrowLLM (GLM 5.3 Flash free)', defaultBaseUrl: 'https://crowllm.com/v1', defaultModel: 'glm-5.3-flash:free', defaultFallbackModels: ['glm-4.7-flash:free'], requiresApiKey: true },
 ]
 
 const ICONS = {
+  history: (
+    <>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5M12 7v5l3 2" />
+    </>
+  ),
   edit: (
     <>
       <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
@@ -183,30 +192,6 @@ function formatTime(at) {
   }
 }
 
-const ACTIVITY_STAGES = ['Planning', 'Observing', 'Executing', 'Verifying']
-
-function stageIndexForEvent(event) {
-  if (Number.isInteger(event.stageIndex)) return event.stageIndex
-  const label = String(event.label || '').toLowerCase()
-  if (event.type === 'action' || /taking action|executing/i.test(label)) return 2
-  if (event.type === 'result' || event.type === 'done' || /verif|reporting the actual|completing the request/i.test(label)) return 3
-  if (/observ|browser state captured|page observed/i.test(label)) return 1
-  if (/understanding|plan|thinking/i.test(label)) return 0
-  return -1
-}
-
-function activityProgress(events, running, paused, failed) {
-  const relevant = (events || []).filter((event) => stageIndexForEvent(event) >= 0)
-  const reached = new Set(relevant.map(stageIndexForEvent))
-  const current = relevant.length ? stageIndexForEvent(relevant[relevant.length - 1]) : 0
-  const furthest = reached.size ? Math.max(...reached) : 0
-  const finished = !running && !failed
-  return ACTIVITY_STAGES.map((label, index) => ({
-    label,
-    state: failed && index === current ? 'failed' : index === current ? (paused ? 'paused' : finished ? 'done' : 'active') : ((finished && index <= furthest) || index < furthest || reached.has(index)) ? 'done' : 'pending',
-  }))
-}
-
 async function copyToClipboard(text) {
   try {
     if (navigator.clipboard?.writeText) {
@@ -335,7 +320,7 @@ function MessageRow({ message, controls = null }) {
     index < message.completed || (message.running && index < message.currentIndex)
   const isFailed = (label) => String(label).endsWith('— failed')
   const doneCount = steps.filter((label, index) => isDone(index) && !isFailed(label)).length
-  const allDone = steps.length > 0 && doneCount === steps.length
+  const allDone = steps.length > 0 && doneCount === steps.length && !message.error
   const hasReply =
     message.answer || message.error || message.screenshot || message.content || message.url
 
@@ -568,7 +553,11 @@ export default function App() {
   const [activeChatId, setActiveChatId] = useState(null)
   const [input, setInput] = useState('')
   const [activeRun, setActiveRun] = useState(null)
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [executionMode, setExecutionMode] = useState('chat')
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => window.matchMedia('(min-width: 1024px)').matches
+  )
   const [editingId, setEditingId] = useState(null)
   const [draftTitle, setDraftTitle] = useState('')
   const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -592,10 +581,9 @@ export default function App() {
     apiKeySource: 'none',
     providers: DEFAULT_PROVIDERS,
   })
-  const [aiDraft, setAiDraft] = useState({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b', apiKey: '' })
+  const [aiDraft, setAiDraft] = useState({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b', apiKey: '', fallbackModels: '' })
   const [aiModels, setAiModels] = useState([])
   const [aiTest, setAiTest] = useState('')
-  const [connectionState, setConnectionState] = useState('untested')
   const [testing, setTesting] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [serverState, setServerState] = useState(null)
@@ -641,8 +629,18 @@ export default function App() {
   }, [sidebarWidth])
 
   function applyAiConfig(config) {
-    setAiConfig({ ...config, providers: config.providers?.length ? config.providers : DEFAULT_PROVIDERS })
-    setAiDraft({ provider: config.provider || 'ollama', baseUrl: config.baseUrl, model: config.model, apiKey: '' })
+    const providers = config.providers?.length ? config.providers : DEFAULT_PROVIDERS
+    setAiConfig({ ...config, providers })
+    const selected = providers.find((p) => p.id === (config.provider || 'ollama'))
+    setAiDraft({
+      provider: config.provider || 'ollama',
+      baseUrl: config.baseUrl,
+      model: config.model,
+      apiKey: '',
+      fallbackModels: Array.isArray(config.fallbackModels)
+        ? config.fallbackModels.join(', ')
+        : (selected?.defaultFallbackModels?.join(', ') || ''),
+    })
   }
 
   useEffect(() => {
@@ -764,6 +762,7 @@ export default function App() {
       if (socketOkRef.current) return
       try {
         const data = await (await fetch('/api/status')).json()
+        setServerState(data)
         if (!data.running) return
         const sig = `${(data.steps || []).length}:${data.currentIndex}`
         if (sig === progressSigRef.current) return
@@ -830,7 +829,7 @@ export default function App() {
       content: '',
       answer: '',
       links: [],
-      mode: 'chat',
+      mode: executionMode,
       acted: false,
       executionCompleted: null,
       stopped: false,
@@ -882,7 +881,7 @@ export default function App() {
       const res = await fetch('/api/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: text, mode: 'chat', history }),
+        body: JSON.stringify({ command: text, mode: executionMode, history }),
       })
       let data
       try {
@@ -907,13 +906,14 @@ export default function App() {
           timeline: data.timeline?.length ? data.timeline : message.timeline,
           currentIndex: -1,
           completed: finalSteps.length,
+          error: data.completed === false ? 'The task did not complete.' : '',
           title: data.title || '',
           url: data.url || '',
           screenshot: data.screenshot || null,
           content: data.content || '',
           answer: data.answer || '',
           links: data.links || [],
-          mode: data.mode || 'chat',
+          mode: data.mode || executionMode,
           acted: Boolean(data.acted),
           executionCompleted: data.completed !== false,
           stopped: false,
@@ -937,6 +937,8 @@ export default function App() {
         }))
       )
     } finally {
+      setPreviewOn(false)
+      setPreviewLive(false)
       setActiveRun(null)
       setStopping(false)
     }
@@ -954,6 +956,7 @@ export default function App() {
   }
 
   function startNewChat() {
+    if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
     setActiveChatId(null)
     setInput('')
     setEditingId(null)
@@ -962,6 +965,11 @@ export default function App() {
   }
 
   function deleteChat(id) {
+    if (activeRun?.chatId === id) {
+      window.alert('Stop the active command before deleting this chat.')
+      return
+    }
+    if (!window.confirm('Delete this chat from this browser?')) return
     setChats((prev) => prev.filter((chat) => chat.id !== id))
     if (activeChatId === id) setActiveChatId(null)
     if (editingId === id) setEditingId(null)
@@ -1012,10 +1020,10 @@ export default function App() {
       baseUrl: meta?.defaultBaseUrl || '',
       model: meta?.defaultModel || '',
       apiKey: '',
+      fallbackModels: meta?.defaultFallbackModels?.join(', ') || '',
     })
     setAiModels([])
     setAiTest('')
-    setConnectionState('untested')
   }
 
   async function saveAiSettings(extra = {}) {
@@ -1026,6 +1034,12 @@ export default function App() {
         model: aiDraft.model,
         ...extra,
       }
+      if (aiDraft.provider === 'crowllm') {
+        payload.fallbackModels = String(aiDraft.fallbackModels || '')
+          .split(',')
+          .map((m) => m.trim())
+          .filter(Boolean)
+      }
       if (aiDraft.apiKey.trim()) payload.apiKey = aiDraft.apiKey.trim()
       const config = await (await fetch('/api/ai/config', {
         method: 'POST',
@@ -1035,7 +1049,6 @@ export default function App() {
       if (config.baseUrl) {
         applyAiConfig(config)
         setAiTest('Saved.')
-        setConnectionState('untested')
         return true
       }
       setAiTest(config.error || 'Could not save settings.')
@@ -1048,7 +1061,6 @@ export default function App() {
 
   async function testAi() {
     setTesting(true)
-    setConnectionState('testing')
     setAiTest('Connecting…')
     try {
       const payload = {
@@ -1064,15 +1076,12 @@ export default function App() {
       })).json()
       if (result.ok) {
         setAiModels(result.models || [])
-        setConnectionState('connected')
         setAiTest(`Connected. Models: ${(result.models || []).slice(0, 6).join(', ') || 'none found'}`)
       } else {
         setAiModels([])
-        setConnectionState('error')
         setAiTest(`Error: ${result.error || 'Could not connect.'}`)
       }
     } catch {
-      setConnectionState('error')
       setAiTest('Could not reach the Neo server.')
     } finally {
       setTesting(false)
@@ -1187,12 +1196,6 @@ export default function App() {
     }
   }
 
-  const activeMessage = activeRun
-    ? chats.find((chat) => chat.id === activeRun.chatId)?.messages.find((message) => message.id === activeRun.messageId)
-    : null
-  const liveStages = activityProgress(activeMessage?.timeline || [], true, Boolean(serverState?.paused), false)
-  const currentStage = liveStages.find((stage) => stage.state === 'active' || stage.state === 'paused')?.label || 'Planning'
-
   const [connected, setConnected] = useState(false)
   const [chatQuery, setChatQuery] = useState('')
   const [previewChatId, setPreviewChatId] = useState(null)
@@ -1271,12 +1274,18 @@ export default function App() {
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
               send()
             }
           }}
-          placeholder="Ask anything or describe a browser task…"
+          placeholder={
+            executionMode === 'task'
+              ? 'Describe a browser task for Neo…'
+              : executionMode === 'rules'
+                ? 'Enter a browser command…'
+                : 'Ask anything or describe a browser task…'
+          }
           spellCheck={false}
           className="block w-full resize-none overflow-y-auto bg-transparent text-[16px] leading-6 text-neutral-900 placeholder:text-neutral-500"
         />
@@ -1298,6 +1307,12 @@ export default function App() {
           >
             <Icon name="mic" className={`h-[18px] w-[18px] ${listening ? 'animate-pulse' : ''}`} />
           </button>
+
+          <ModeSelector
+            value={executionMode}
+            onChange={setExecutionMode}
+            disabled={Boolean(activeRun)}
+          />
 
           <div className="relative min-w-0">
             <button
@@ -1379,6 +1394,22 @@ export default function App() {
                         </datalist>
                       )}
                     </label>
+                    {aiDraft.provider === 'crowllm' && (
+                      <label className="mb-3 block text-[12px] text-neutral-600">
+                        Fallback models
+                        <input
+                          value={aiDraft.fallbackModels}
+                          onChange={(event) => {
+                            setAiDraft((draft) => ({ ...draft, fallbackModels: event.target.value }))
+                            setAiTest('')
+                          }}
+                          placeholder="glm-4.7-flash:free"
+                          title="Comma-separated free models tried, in order, when the main model is rate-limited (HTTP 429)."
+                          spellCheck={false}
+                          className={fieldClass}
+                        />
+                      </label>
+                    )}
                     {aiDraft.provider !== 'ollama' && (
                       <label className="block text-[12px] text-neutral-600">
                         <span className="flex items-center justify-between">
@@ -1544,6 +1575,7 @@ export default function App() {
                       return (
                         <li
                           key={chat.id}
+                          aria-current={isActive ? 'true' : undefined}
                           className={`group relative flex items-center rounded-lg border transition ${
                             isActive
                               ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
@@ -1630,6 +1662,17 @@ export default function App() {
                 <Icon name="info" />
                 Saved locally
               </p>
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
+                  setHistoryOpen(true)
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[14px] text-neutral-800 hover:bg-neutral-200"
+              >
+                <Icon name="history" />
+                Task history
+              </button>
               <button
                 type="button"
                 disabled={Boolean(activeRun)}
@@ -1735,6 +1778,23 @@ export default function App() {
           </button>
         </header>
 
+        {activeRun && activeRun.chatId !== activeChatId && (
+          <div className="flex items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-[13px] text-neutral-800 sm:px-6">
+            <span>
+              {serverState?.approval
+                ? 'A task needs your approval.'
+                : 'A command is running in another chat.'}
+            </span>
+            <button
+              type="button"
+              onClick={() => selectChat(activeRun.chatId)}
+              className="shrink-0 rounded-md border border-neutral-300 bg-white px-3 py-1 font-medium hover:bg-neutral-100"
+            >
+              View task
+            </button>
+          </div>
+        )}
+
         {hasMessages ? (
           <>
             <div className="min-h-0 flex-1 overflow-y-auto">
@@ -1764,6 +1824,17 @@ export default function App() {
           </div>
         )}
       </main>
+
+      <TaskHistory
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        running={Boolean(activeRun)}
+        onReuse={(command, mode) => {
+          setInput(command)
+          setExecutionMode(['chat', 'task', 'rules'].includes(mode) ? mode : 'chat')
+          requestAnimationFrame(() => inputRef.current?.focus())
+        }}
+      />
 
       {panelOpen && (
         <>

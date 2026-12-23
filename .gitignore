@@ -7,3 +7,8 @@ neo-ai-config.json
 neo-history.json
 # Throwaway benchmark/scratch scripts (may read live keys)
 bench_*.js
+
+# Repomix dumps + pre-migration backups (local scratch, never publish)
+Project_Neo.txt
+NEO_UI.txt
+my-project/src/*.backup
