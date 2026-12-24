@@ -386,11 +386,28 @@ function getSession() {
   return session;
 }
 
+// Open a task tab without activating it. A plain newPage() selects the new tab
+// in headed Chrome, which would pull the screen off the Neo tab as soon as a
+// command is sent. Playwright's background option opens it beside Neo while
+// keeping Neo in front; hand focus back manually if that option is unavailable.
+async function openBackgroundPage(context, appPage) {
+  try {
+    return await context.newPage({ background: true })
+  } catch {
+    const page = await context.newPage()
+    if (appPage && !appPage.isClosed() && appPage !== page) {
+      await appPage.bringToFront().catch(() => {})
+    }
+    return page
+  }
+}
+
 // Returns the task page, opening a new tab beside the Neo tab when needed.
 // `startNew: true` is used at the START of a run: it reuses an existing task tab
-// if one is open, otherwise opens one AND brings it to the front. Without
-// startNew, we refuse to hijack the view — if the user closed the task tab we
-// stay on the Neo app tab and only reopen a tab once they start a new task.
+// if one is open, otherwise opens one in the background while Neo stays in
+// front. Without startNew, we refuse to hijack the view — if the user closed
+// the task tab we stay on the Neo app tab and only reopen a tab once they start
+// a new task.
 async function ensureTaskPage({ startNew = false } = {}) {
   if (!session) throw new Error('Browser session is not started.');
   const { context } = session;
@@ -410,7 +427,7 @@ async function ensureTaskPage({ startNew = false } = {}) {
     // Never let the task page alias the Neo app tab (that would run automation
     // on the chat UI).
     const spare = pages.find((p) => p !== session.appPage && !isAppPage(p));
-    session.page = spare || await context.newPage();
+    session.page = spare || await openBackgroundPage(context, session.appPage);
     watchTaskPage(session.page);
     session.taskTabClosedByUser = false;
   }
@@ -423,7 +440,7 @@ async function ensureTaskPage({ startNew = false } = {}) {
   }
   // Final hard guard: the task page must never be the Neo app tab.
   if (session.page === session.appPage || isAppPage(session.page)) {
-    session.page = await context.newPage();
+    session.page = await openBackgroundPage(context, session.appPage);
     watchTaskPage(session.page);
   }
   return session.page;
@@ -1162,7 +1179,7 @@ async function openNewTab(url = null) {
   let page = session.page;
   const blank = page && !page.isClosed() && page.url() === 'about:blank';
   if (!page || page.isClosed() || (url && !blank)) {
-    page = await context.newPage();
+    page = await openBackgroundPage(context, session.appPage);
   }
   session.page = page;
   watchTaskPage(page);

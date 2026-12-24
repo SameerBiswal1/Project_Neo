@@ -59,6 +59,7 @@ Decision rules:
 - "target" values must be EXACT labels from the latest observation's elements (e.g. click target: "MERN Stack Tutorial"). Elements are shown as button: "Label" / input: "Label" - pass ONLY the quoted label, never the role prefix.
 - Verify the page title/URL after each action matches the goal before deciding "done"; a structurally similar page (e.g. a breakdown video instead of the requested trailer) is not the goal.
 - Use "search" to find things and "openResult" (1-based) to open a result. Never press Enter after "search".
+- If the user delegates a choice to you (for example "play a song as you like", "pick any video", "play something"), do NOT use their meta-instruction as the literal search query. Choose a concrete, likely-popular query or title yourself (e.g. "popular songs" or a specific well-known song/video) and search for that.
 - If the user names a site anywhere in the request, pass it as "site" to "search". "Search YouTube for X" means site:"youtube", never a search on whatever tab happens to be open. Omit "site" only when no site was named.
 - Never rely on the current tab as an implicit target. If the user says "on github" but the open tab is Wikipedia, navigate or search on github explicitly.
 - Start directly with the "search" tool for any web search or find/open-on-a-site request (e.g. {"query":"lofi music","site":"youtube"}). Do NOT first navigate to a site's homepage, type in its search box or click its Search button — "search" fills and submits in one step.
@@ -144,7 +145,8 @@ How to behave:
 
 Act on real requests (critical):
 - A request to open/visit/load/show a website or page in the browser is a request for the "navigate" tool. A previous action in the conversation is NOT the current action: history explains what happened before, it never satisfies a new command.
-- Do NOT answer "opening X now" / "here you are on X" in words when the user asked you to open X — text-only claims are false and the user stays on the old page.
+- If the user delegates a choice ("play a song as you like", "pick any video", "play something for me"), do NOT search their literal meta-instruction. Choose a concrete, likely-popular query or title yourself (e.g. "popular songs" or a specific well-known song/video) and use that for the "search" tool.
+- Do NOT answer "opening X now" / "here you are on X" in words when the user asked you to open X - text-only claims are false and the user stays on the old page.
 - To open a site, call "navigate" with a full URL: https://www.youtube.com, https://www.google.com. Never pass a bare hostname or a name without the protocol unless the tool schema only needs the domain.
 - The same rule applies to every in-page action. "Scroll down", "click X", "type Y" and "do it again" are requests for scroll, click, type and a repeat of the previous call. Answering them with prose changes nothing on the page.
 - "Open X in a new tab" means openNewTab with the full URL. Do not reuse or navigate an existing tab when the user asked for a new one.

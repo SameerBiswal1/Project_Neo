@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
 
-import { ModeSelector, TaskHistory } from './components/NeoWorkspace'
+import {
+  ConfirmDeleteChat,
+  ModeSelector,
+  ProviderSettings,
+  SettingsDialog,
+  TaskHistory,
+} from './components/NeoWorkspace'
 
 const STORAGE_KEY = 'neo.chats.v1'
+const ACTIVE_CHAT_KEY = 'neo.activeChat.v1'
 
 const DEFAULT_PROVIDERS = [
   { id: 'ollama', label: 'Ollama (Local)', defaultBaseUrl: 'http://localhost:11434', defaultModel: 'qwen2.5:7b', requiresApiKey: false },
@@ -550,11 +557,21 @@ function MessageRow({ message, controls = null }) {
 
 export default function App() {
   const [chats, setChats] = useState(loadChats)
-  const [activeChatId, setActiveChatId] = useState(null)
+  const [activeChatId, setActiveChatId] = useState(() => {
+    try {
+      const saved = localStorage.getItem(ACTIVE_CHAT_KEY)
+      if (!saved) return null
+      const stored = loadChats()
+      return stored.some((chat) => chat.id === saved) ? saved : null
+    } catch {
+      return null
+    }
+  })
   const [input, setInput] = useState('')
   const [activeRun, setActiveRun] = useState(null)
   const [executionMode, setExecutionMode] = useState('chat')
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [pendingDeleteId, setPendingDeleteId] = useState(null)
   const [sidebarOpen, setSidebarOpen] = useState(
     () => window.matchMedia('(min-width: 1024px)').matches
   )
@@ -570,7 +587,52 @@ export default function App() {
     return 256
   })
   const [resizing, setResizing] = useState(false)
+  const [panelWidth, setPanelWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('neo.panel.width'))
+      if (Number.isFinite(saved) && saved >= 320 && saved <= 900) return saved
+    } catch {
+      // Storage unavailable.
+    }
+    return 420
+  })
+  const [panelResizing, setPanelResizing] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [modelOpen, setModelOpen] = useState(false)
+  const [modelError, setModelError] = useState('')
+  const [modelMenuPos, setModelMenuPos] = useState({ maxHeight: 560, left: 0 })
+  const modelButtonRef = useRef(null)
+
+  function toggleModelMenu() {
+    if (modelOpen) {
+      setModelOpen(false)
+      return
+    }
+    const rect = modelButtonRef.current?.getBoundingClientRect()
+    if (rect) {
+      setModelMenuPos({
+        maxHeight: Math.max(260, Math.min(620, Math.floor(rect.top - 16))),
+        left: Math.min(
+          0,
+          window.innerWidth - 12 - Math.min(340, window.innerWidth - 24) - rect.left
+        ),
+      })
+    }
+    setModelOpen(true)
+  }
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem('neo.theme')
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved
+    } catch {
+      // Storage unavailable.
+    }
+    return 'system'
+  })
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia('(prefers-color-scheme: dark)').matches
+  )
+  const resolvedTheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme
   const [listening, setListening] = useState(false)
   const [voiceNotice, setVoiceNotice] = useState('')
   const [aiConfig, setAiConfig] = useState({
@@ -581,11 +643,11 @@ export default function App() {
     apiKeySource: 'none',
     providers: DEFAULT_PROVIDERS,
   })
-  const [aiDraft, setAiDraft] = useState({ provider: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b', apiKey: '', fallbackModels: '' })
-  const [aiModels, setAiModels] = useState([])
-  const [aiTest, setAiTest] = useState('')
-  const [testing, setTesting] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const [providerDraft, setProviderDraft] = useState(null)
+  const [providerStatus, setProviderStatus] = useState(null)
+  const [providerTesting, setProviderTesting] = useState(false)
+  const [providerModels, setProviderModels] = useState([])
   const [serverState, setServerState] = useState(null)
   const [previewOn, setPreviewOn] = useState(false)
   const [previewUrl, setPreviewUrl] = useState('')
@@ -599,9 +661,12 @@ export default function App() {
   const previewSigRef = useRef('')
   const socketRef = useRef(null)
   const previewIntentRef = useRef(false)
+  const previewSeenRef = useRef(false)
+  const previewBrowsingRef = useRef(false)
   const activeRunRef = useRef(null)
   const socketOkRef = useRef(false)
   const resizeStartRef = useRef({ x: 0, width: 288 })
+  const panelResizeStartRef = useRef({ x: 0, width: 420 })
   const recognitionRef = useRef(null)
   const voiceBaseRef = useRef('')
 
@@ -620,6 +685,16 @@ export default function App() {
     }
   }, [chats])
 
+  // Reopen the same chat after a reload instead of the empty new-task screen.
+  useEffect(() => {
+    try {
+      if (activeChatId) localStorage.setItem(ACTIVE_CHAT_KEY, activeChatId)
+      else localStorage.removeItem(ACTIVE_CHAT_KEY)
+    } catch {
+      // Storage unavailable.
+    }
+  }, [activeChatId])
+
   useEffect(() => {
     try {
       localStorage.setItem('neo.sidebar.width', String(sidebarWidth))
@@ -628,19 +703,94 @@ export default function App() {
     }
   }, [sidebarWidth])
 
+  // Persist the theme choice, follow the OS while set to System, and reflect the
+  // result on <html data-theme> so the CSS token override applies.
+  useEffect(() => {
+    try {
+      localStorage.setItem('neo.theme', theme)
+    } catch {
+      // Storage unavailable.
+    }
+  }, [theme])
+
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-color-scheme: dark)')
+    const sync = (event) => setSystemDark(event.matches)
+    setSystemDark(query.matches)
+    query.addEventListener('change', sync)
+    return () => query.removeEventListener('change', sync)
+  }, [])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', resolvedTheme === 'dark' ? '#151924' : '#efe7d4')
+  }, [resolvedTheme])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('neo.panel.width', String(panelWidth))
+    } catch {
+      // Storage unavailable.
+    }
+  }, [panelWidth])
+
   function applyAiConfig(config) {
     const providers = config.providers?.length ? config.providers : DEFAULT_PROVIDERS
-    setAiConfig({ ...config, providers })
-    const selected = providers.find((p) => p.id === (config.provider || 'ollama'))
-    setAiDraft({
-      provider: config.provider || 'ollama',
-      baseUrl: config.baseUrl,
-      model: config.model,
+    const next = { ...config, providers }
+    setAiConfig(next)
+    const meta = providers.find((p) => p.id === next.provider) || providers[0]
+    setProviderDraft({
+      provider: next.provider || 'ollama',
+      baseUrl: next.baseUrl || meta?.defaultBaseUrl || '',
+      model: next.model || meta?.defaultModel || '',
       apiKey: '',
-      fallbackModels: Array.isArray(config.fallbackModels)
-        ? config.fallbackModels.join(', ')
-        : (selected?.defaultFallbackModels?.join(', ') || ''),
     })
+  }
+
+  // Switching models writes the same server config the provider section used to.
+  // The provider travels with the model: changing provider also rebases the URL.
+  function changeProviderDraft(next) {
+    const changedProvider = next.provider !== providerDraft?.provider
+    const meta = (aiConfig.providers || []).find((p) => p.id === next.provider)
+    setProviderDraft(
+      changedProvider
+        ? {
+            ...next,
+            baseUrl: meta?.defaultBaseUrl || '',
+            model: meta?.defaultModel || '',
+            apiKey: '',
+          }
+        : next
+    )
+    setProviderStatus(null)
+    setProviderModels([])
+  }
+
+  async function saveModel({ provider, model }) {
+    if (!model) return
+    if (provider === aiConfig.provider && model === aiConfig.model) {
+      setModelOpen(false)
+      return
+    }
+    setModelError('')
+    try {
+      const response = await fetch('/api/ai/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, model }),
+      })
+      const config = await response.json()
+      if (!response.ok || !config.model) {
+        setModelError(config.error || 'Could not switch the model.')
+        return
+      }
+      applyAiConfig(config)
+      setModelOpen(false)
+    } catch {
+      setModelError('Could not reach the Neo server.')
+    }
   }
 
   useEffect(() => {
@@ -704,12 +854,14 @@ export default function App() {
     // Live browser preview frames (CDP screencast of the task tab).
     socket.on('neo:frame', (frame) => {
       if (!frame?.data || !previewIntentRef.current) return
+      previewSeenRef.current = true
       setPreviewFrame(`data:image/jpeg;base64,${frame.data}`)
       setPreviewPageUrl(frame.url || '')
       setPreviewLive(true)
       setPreviewError('')
     })
     socket.on('neo:preview:status', (s) => {
+      if (s?.active) previewSeenRef.current = true
       setPreviewLive(previewIntentRef.current && Boolean(s?.active))
     })
 
@@ -727,6 +879,7 @@ export default function App() {
   useEffect(() => {
     const socket = socketRef.current
     previewIntentRef.current = previewOn
+    previewSeenRef.current = false
     if (!previewOn) {
       socket?.emit('neo:preview:stop')
       return undefined
@@ -735,8 +888,10 @@ export default function App() {
     setPreviewError('')
     socket.emit('neo:preview:start')
     // Snapshot fallback in case screencast can't start (e.g. non-Chromium).
+    // Only during an active browser run: a finished chat may point at a page
+    // whose task tab no longer exists, and a snapshot would spawn a blank tab.
     const fallback = setTimeout(async () => {
-      if (previewLive || previewFrame) return
+      if (previewSeenRef.current || !previewIntentRef.current || !previewBrowsingRef.current) return
       try {
         const data = await (await fetch('/api/preview')).json()
         if (data.ok) setPreviewUrl(data.url)
@@ -851,15 +1006,6 @@ export default function App() {
     })
     setActiveChatId(chatId)
     setInput('')
-    setModelOpen(false)
-    // Preview stays off for plain chat — it only turns on once the assistant
-    // actually starts using the browser.
-    setPreviewOn(false)
-    setPreviewUrl('')
-    setPreviewFrame('')
-    setPreviewPageUrl('')
-    setPreviewLive(false)
-    setPreviewError('')
     progressSigRef.current = ''
     previewSigRef.current = ''
     setActiveRun({ chatId, messageId: replyId })
@@ -937,8 +1083,8 @@ export default function App() {
         }))
       )
     } finally {
-      setPreviewOn(false)
-      setPreviewLive(false)
+      // Keep the live preview running after the task finishes; it is only
+      // stopped when the panel closes or a chat with no browser page is shown.
       setActiveRun(null)
       setStopping(false)
     }
@@ -948,7 +1094,6 @@ export default function App() {
     setActiveChatId(id)
     setEditingId(null)
     setInput('')
-    setModelOpen(false)
     // On large screens the sidebar is a persistent column — keep it open when
     // switching chats. On small screens it overlays the chat, so close it to
     // reveal the selected conversation.
@@ -960,16 +1105,21 @@ export default function App() {
     setActiveChatId(null)
     setInput('')
     setEditingId(null)
-    setModelOpen(false)
     inputRef.current?.focus()
   }
 
-  function deleteChat(id) {
-    if (activeRun?.chatId === id) {
+  function requestDeleteChat(chat) {
+    if (activeRun?.chatId === chat.id) {
       window.alert('Stop the active command before deleting this chat.')
       return
     }
-    if (!window.confirm('Delete this chat from this browser?')) return
+    setPendingDeleteId(chat.id)
+  }
+
+  function confirmDeleteChat() {
+    const id = pendingDeleteId
+    setPendingDeleteId(null)
+    if (!id) return
     setChats((prev) => prev.filter((chat) => chat.id !== id))
     if (activeChatId === id) setActiveChatId(null)
     if (editingId === id) setEditingId(null)
@@ -1013,78 +1163,98 @@ export default function App() {
     setResizing(false)
   }
 
-  function changeAiProvider(nextProvider) {
-    const meta = (aiConfig.providers || []).find((p) => p.id === nextProvider)
-    setAiDraft({
-      provider: nextProvider,
-      baseUrl: meta?.defaultBaseUrl || '',
-      model: meta?.defaultModel || '',
-      apiKey: '',
-      fallbackModels: meta?.defaultFallbackModels?.join(', ') || '',
-    })
-    setAiModels([])
-    setAiTest('')
-  }
-
-  async function saveAiSettings(extra = {}) {
+  // The live panel sits on the right, so dragging left widens it.
+  function startPanelResize(event) {
+    event.preventDefault()
     try {
-      const payload = {
-        provider: aiDraft.provider,
-        baseUrl: aiDraft.baseUrl,
-        model: aiDraft.model,
-        ...extra,
-      }
-      if (aiDraft.provider === 'crowllm') {
-        payload.fallbackModels = String(aiDraft.fallbackModels || '')
-          .split(',')
-          .map((m) => m.trim())
-          .filter(Boolean)
-      }
-      if (aiDraft.apiKey.trim()) payload.apiKey = aiDraft.apiKey.trim()
-      const config = await (await fetch('/api/ai/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })).json()
-      if (config.baseUrl) {
-        applyAiConfig(config)
-        setAiTest('Saved.')
-        return true
-      }
-      setAiTest(config.error || 'Could not save settings.')
-      return false
+      event.currentTarget.setPointerCapture(event.pointerId)
     } catch {
-      setAiTest('Could not reach the Neo server.')
-      return false
+      // Some browsers/tests don't allow pointer capture; drag still works.
     }
+    panelResizeStartRef.current = { x: event.clientX, width: panelWidth }
+    setPanelResizing(true)
   }
 
-  async function testAi() {
-    setTesting(true)
-    setAiTest('Connecting…')
+  function movePanelResize(event) {
+    if (!panelResizing) return
+    const { x, width } = panelResizeStartRef.current
+    setPanelWidth(Math.min(900, Math.max(320, width + x - event.clientX)))
+  }
+
+  function endPanelResize() {
+    setPanelResizing(false)
+  }
+
+  function nudgePanelWidth(event) {
+    const step = event.shiftKey ? 64 : 16
+    if (event.key === 'ArrowLeft') setPanelWidth((w) => Math.min(900, w + step))
+    else if (event.key === 'ArrowRight') setPanelWidth((w) => Math.max(320, w - step))
+    else if (event.key === 'Home') setPanelWidth(320)
+    else if (event.key === 'End') setPanelWidth(900)
+    else return
+    event.preventDefault()
+  }
+
+  async function testProvider() {
+    if (!providerDraft) return
+    setProviderTesting(true)
+    setProviderStatus({ text: 'Connecting…' })
+    setProviderModels([])
     try {
       const payload = {
-        provider: aiDraft.provider,
-        baseUrl: aiDraft.baseUrl,
-        model: aiDraft.model,
+        provider: providerDraft.provider,
+        baseUrl: providerDraft.baseUrl,
+        model: providerDraft.model,
       }
-      if (aiDraft.apiKey.trim()) payload.apiKey = aiDraft.apiKey.trim()
+      if (providerDraft.apiKey.trim()) payload.apiKey = providerDraft.apiKey.trim()
       const result = await (await fetch('/api/ai/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })).json()
       if (result.ok) {
-        setAiModels(result.models || [])
-        setAiTest(`Connected. Models: ${(result.models || []).slice(0, 6).join(', ') || 'none found'}`)
+        const found = result.models || []
+        setProviderModels(found)
+        setProviderStatus({
+          text: found.length
+            ? `Connected. ${found.length} model${found.length === 1 ? '' : 's'} available.`
+            : 'Connected. No models reported.',
+        })
       } else {
-        setAiModels([])
-        setAiTest(`Error: ${result.error || 'Could not connect.'}`)
+        setProviderStatus({ error: true, text: result.error || 'Could not connect.' })
       }
     } catch {
-      setAiTest('Could not reach the Neo server.')
+      setProviderStatus({ error: true, text: 'Could not reach the Neo server.' })
     } finally {
-      setTesting(false)
+      setProviderTesting(false)
+    }
+  }
+
+  async function saveProvider(extra = {}) {
+    if (!providerDraft) return
+    setProviderStatus({ text: 'Saving…' })
+    try {
+      const payload = {
+        provider: providerDraft.provider,
+        baseUrl: providerDraft.baseUrl,
+        model: providerDraft.model,
+        ...extra,
+      }
+      if (providerDraft.apiKey.trim()) payload.apiKey = providerDraft.apiKey.trim()
+      const response = await fetch('/api/ai/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const config = await response.json()
+      if (!response.ok || !config.model) {
+        setProviderStatus({ error: true, text: config.error || 'Could not save provider settings.' })
+        return
+      }
+      applyAiConfig(config)
+      setProviderStatus({ text: extra.clearApiKey ? 'Saved. Key cleared.' : 'Saved.' })
+    } catch {
+      setProviderStatus({ error: true, text: 'Could not reach the Neo server.' })
     }
   }
 
@@ -1227,15 +1397,9 @@ export default function App() {
     : null
   const browsing = Boolean(runMessage?.steps?.length)
   const runChatId = activeRun?.chatId || null
-
   useEffect(() => {
-    if (!panelOpen) {
-      setPreviewOn(false)
-    } else if (browsing) {
-      setPreviewChatId(runChatId)
-      setPreviewOn(true)
-    }
-  }, [panelOpen, browsing, runChatId])
+    previewBrowsingRef.current = browsing
+  }, [browsing])
 
   const urls = (activeChat?.messages || [])
     .flatMap((message) => [
@@ -1249,6 +1413,35 @@ export default function App() {
   // The frame knows which page it shows; timeline URLs only arrive after a step ends.
   const liveUrl = previewSrc && previewPageUrl !== 'about:blank' ? previewPageUrl : ''
   const pageUrl = liveUrl || currentUrl
+  const hasBrowserPage = Boolean(pageUrl)
+
+  useEffect(() => {
+    if (!panelOpen) {
+      setPreviewOn(false)
+      setPreviewLive(false)
+      return
+    }
+    if (browsing) {
+      setPreviewChatId(runChatId)
+      setPreviewOn(true)
+      return
+    }
+    if (hasBrowserPage) {
+      // Task finished: keep streaming the page it left (and resume if the
+      // panel was reopened after completion).
+      setPreviewChatId(activeChatId)
+      setPreviewOn(true)
+      return
+    }
+    // Plain chat / fresh chat with no page: do not subscribe (the snapshot
+    // fallback could spawn a blank task tab) and clear stale frames.
+    setPreviewOn(false)
+    setPreviewLive(false)
+    setPreviewFrame('')
+    setPreviewUrl('')
+    setPreviewPageUrl('')
+    setPreviewError('')
+  }, [panelOpen, browsing, runChatId, activeChatId, hasBrowserPage])
 
   const query = chatQuery.trim().toLowerCase()
   const visibleChats = orderedChats.filter((chat) =>
@@ -1257,9 +1450,6 @@ export default function App() {
   const chatGroups = ['Pinned', 'Today', 'Yesterday', 'Earlier']
     .map((name) => ({ name, items: visibleChats.filter((chat) => chatGroup(chat) === name) }))
     .filter((group) => group.items.length > 0)
-
-  const fieldClass =
-    'mt-1 w-full rounded-lg border border-line-strong bg-canvas px-2.5 py-2 text-[13px] text-ink outline-none placeholder:text-muted focus:border-action'
 
   const composer = (
     <div className="relative rounded-2xl border border-line-strong bg-card shadow-card transition-colors focus-within:border-action">
@@ -1313,159 +1503,114 @@ export default function App() {
             onChange={setExecutionMode}
             disabled={Boolean(activeRun)}
           />
-
-          <div className="relative min-w-0">
+          <div
+            className="relative min-w-0"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && modelOpen) {
+                event.stopPropagation()
+                setModelOpen(false)
+              }
+            }}
+          >
             <button
+              ref={modelButtonRef}
               type="button"
-              onClick={() => setModelOpen((open) => !open)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && modelOpen) setModelOpen(false)
-              }}
+              onClick={toggleModelMenu}
               aria-expanded={modelOpen}
+              aria-haspopup="dialog"
               disabled={Boolean(activeRun)}
-              aria-label="Selected AI model"
-              title="Change AI model"
-              className="inline-flex h-11 max-w-full items-center gap-3 rounded-lg border border-line bg-card px-3 text-[14px] font-medium text-ink transition-colors hover:border-line-strong disabled:opacity-40 sm:h-9"
+              aria-label={`Model: ${aiConfig.model || 'not set'}`}
+              title={aiConfig.model}
+              className="inline-flex h-9 max-w-[190px] items-center gap-1 rounded-lg border border-transparent px-2 text-[13px] text-muted transition-colors hover:border-line hover:bg-card hover:text-ink disabled:opacity-40"
             >
-              <span className="max-w-[180px] truncate">{aiConfig.model}</span>
-              <Icon
-                name="chevronDown"
-                className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform ${
-                  modelOpen ? 'rotate-180' : ''
-                }`}
-              />
+              <span className="truncate">{aiConfig.model || 'No model'}</span>
             </button>
 
-            {modelOpen && (() => {
-              const providers = aiConfig.providers?.length ? aiConfig.providers : DEFAULT_PROVIDERS
-              const selectedMeta =
-                providers.find((p) => p.id === aiDraft.provider) || providers[0]
-              const keyPlaceholder = selectedMeta?.hasApiKey
-                ? selectedMeta.apiKeySource === 'env'
-                  ? 'Using env var (override…)'
-                  : 'Saved (enter to replace)'
-                : selectedMeta?.requiresApiKey
-                  ? 'Paste API key'
-                  : 'Optional for local servers'
-              return (
-                <>
-                  <div className="fixed inset-0 z-10" onClick={() => setModelOpen(false)} />
-                  <div className="absolute bottom-full left-0 z-20 mb-2 w-72 rounded-xl border border-line-strong bg-card p-4 shadow-lg sm:w-80">
-                    <p className="mb-3 text-[14px] font-semibold text-ink">AI provider</p>
-                    <label className="mb-3 block text-[12px] text-muted">
-                      Provider
-                      <select
-                        value={aiDraft.provider}
-                        onChange={(event) => changeAiProvider(event.target.value)}
-                        className={fieldClass}
-                      >
-                        {providers.map((p) => (
-                          <option key={p.id} value={p.id}>{p.label}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="mb-3 block text-[12px] text-muted">
-                      Base URL
-                      <input
-                        value={aiDraft.baseUrl}
-                        onChange={(event) => {
-                          setAiDraft((draft) => ({ ...draft, baseUrl: event.target.value }))
-                          setAiTest('')
-                        }}
-                        spellCheck={false}
-                        className={fieldClass}
-                      />
-                    </label>
-                    <label className="mb-3 block text-[12px] text-muted">
-                      Model
-                      <input
-                        list="neo-ai-models"
-                        value={aiDraft.model}
-                        onChange={(event) => {
-                          setAiDraft((draft) => ({ ...draft, model: event.target.value }))
-                          setAiTest('')
-                        }}
-                        spellCheck={false}
-                        className={fieldClass}
-                      />
-                      {aiModels.length > 0 && (
-                        <datalist id="neo-ai-models">
-                          {aiModels.map((m) => <option key={m} value={m} />)}
-                        </datalist>
-                      )}
-                    </label>
-                    {aiDraft.provider === 'crowllm' && (
-                      <label className="mb-3 block text-[12px] text-muted">
-                        Fallback models
-                        <input
-                          value={aiDraft.fallbackModels}
-                          onChange={(event) => {
-                            setAiDraft((draft) => ({ ...draft, fallbackModels: event.target.value }))
-                            setAiTest('')
-                          }}
-                          placeholder="glm-4.7-flash:free"
-                          title="Comma-separated free models tried, in order, when the main model is rate-limited (HTTP 429)."
-                          spellCheck={false}
-                          className={fieldClass}
-                        />
-                      </label>
-                    )}
-                    {aiDraft.provider !== 'ollama' && (
-                      <label className="block text-[12px] text-muted">
-                        <span className="flex items-center justify-between">
-                          <span>API key</span>
-                          {selectedMeta?.apiKeySource === 'config' && (
-                            <button
-                              type="button"
-                              onClick={() => saveAiSettings({ apiKey: '', clearApiKey: true })}
-                              className="text-[12px] text-muted hover:text-ink"
-                            >
-                              Clear
-                            </button>
-                          )}
-                        </span>
-                        <input
-                          type="password"
-                          value={aiDraft.apiKey}
-                          onChange={(event) => {
-                            setAiDraft((draft) => ({ ...draft, apiKey: event.target.value }))
-                            setAiTest('')
-                          }}
-                          placeholder={keyPlaceholder}
-                          autoComplete="off"
-                          spellCheck={false}
-                          className={fieldClass}
-                        />
-                      </label>
-                    )}
-                    <div className="mt-4 flex gap-2">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (await saveAiSettings()) setModelOpen(false)
-                        }}
-                        className="rounded-lg bg-action px-4 py-2 text-[13px] font-medium text-on-accent hover:bg-action-hover"
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        onClick={testAi}
-                        disabled={testing}
-                        className="rounded-lg border border-line-strong px-4 py-2 text-[13px] font-medium text-ink hover:bg-selected disabled:opacity-50"
-                      >
-                        {testing ? 'Testing…' : 'Test'}
-                      </button>
-                    </div>
-                    {aiTest && (
-                      <p className="mt-3 break-words text-[12px] leading-5 text-muted">
-                        {aiTest}
+            {modelOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setModelOpen(false)} />
+                <div
+                  className="absolute bottom-full z-20 mb-2 flex w-[min(340px,calc(100vw-24px))] flex-col overflow-y-auto rounded-xl border border-line bg-card shadow-card"
+                  style={modelMenuPos}
+                >
+                  <div
+                    role="listbox"
+                    aria-label="Choose model"
+                    className="max-h-24 shrink-0 overflow-y-auto p-1.5 sm:max-h-40"
+                  >
+                    {(aiConfig.providers || DEFAULT_PROVIDERS).map((provider, index) => {
+                      const isCurrentProvider = provider.id === aiConfig.provider
+                      const models = [
+                        isCurrentProvider ? aiConfig.model : '',
+                        provider.defaultModel,
+                        ...(isCurrentProvider ? aiConfig.fallbackModels || [] : []),
+                      ]
+                        .filter(Boolean)
+                        .filter((m, i, all) => all.indexOf(m) === i)
+                      return (
+                        <div key={provider.id}>
+                          <p
+                            className={`px-2.5 pb-1 pt-2 text-[11px] font-bold uppercase tracking-wider ${
+                              index === 0 ? '' : 'border-t border-line mt-1'
+                            } text-muted`}
+                          >
+                            {provider.label}
+                          </p>
+                          {models.map((name) => {
+                            const selected = isCurrentProvider && name === aiConfig.model
+                            return (
+                              <button
+                                key={`${provider.id}-${name}`}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                onClick={() => saveModel({ provider: provider.id, model: name })}
+                                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] hover:bg-selected ${
+                                  selected ? 'font-semibold text-ink' : 'text-muted'
+                                }`}
+                              >
+                                <span className="min-w-0 flex-1 truncate">{name}</span>
+                                {selected && (
+                                  <Icon name="check" className="h-3.5 w-3.5 shrink-0 text-selected-ink" />
+                                )}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )
+                    })}
+                    <p className="mt-1 border-t border-line px-2.5 py-2 text-[12px] leading-4 text-muted">
+                      Extra model names can be set in neo-ai-config.json.
+                    </p>
+                    {modelError && (
+                      <p role="alert" className="px-2.5 pb-2 text-[12px] leading-4 text-danger">
+                        {modelError}
                       </p>
                     )}
                   </div>
-                </>
-              )
-            })()}
+
+                  {providerDraft && (
+                    <div className="border-t border-line px-3.5 pb-3 pt-2.5">
+                      <p className="mb-0.5 text-[11px] font-bold uppercase tracking-wider text-muted">
+                        Provider settings
+                      </p>
+                      <ProviderSettings
+                        compact
+                        config={aiConfig}
+                        draft={providerDraft}
+                        onChange={changeProviderDraft}
+                        onSave={saveProvider}
+                        onTest={testProvider}
+                        status={providerStatus}
+                        testing={providerTesting}
+                        models={providerModels}
+                        modelsListId="neo-bar-provider-models"
+                      />
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -1502,24 +1647,27 @@ export default function App() {
         resizing ? 'select-none' : ''
       }`}
     >
-      <div aria-hidden="true" className="ink-frame hidden lg:block" />
-      {sidebarOpen && (
-        <>
-          <div
-            className="fixed inset-0 z-30 bg-sumi/40 lg:hidden"
-            onClick={() => setSidebarOpen(false)}
-          />
-          <aside
-            className="fixed inset-y-0 left-0 z-40 flex max-w-[85vw] shrink-0 paper-grain flex-col border-r border-line bg-panel lg:relative"
-            style={{ width: sidebarWidth }}
-          >
-            <div className="flex h-[70px] shrink-0 items-center gap-3 border-b border-line px-5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-action text-on-accent">
-                <Icon name="layers" className="h-5 w-5" />
-              </span>
-              <span className="text-[18px] font-bold">NEO</span>
-              <span className="rounded bg-selected px-2 py-0.5 font-mono text-[12px] font-semibold text-action">
-                AGENT
+      <div
+        aria-hidden="true"
+        className={`fixed inset-0 z-30 bg-sumi/40 transition-opacity duration-300 lg:hidden ${
+          sidebarOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+        onClick={() => setSidebarOpen(false)}
+      />
+      <aside
+        aria-label="Chat history"
+        aria-hidden={!sidebarOpen}
+        inert={!sidebarOpen}
+        className={`neo-sidebar-left ${sidebarOpen ? 'is-open' : ''} ${
+          resizing ? 'is-resizing' : ''
+        }`}
+        style={{ '--sidebar-width': `${sidebarWidth}px` }}
+      >
+        <div className="neo-sidebar-clip">
+          <div className="neo-sidebar-content paper-grain border-r border-line bg-panel">
+            <div className="flex h-[52px] shrink-0 items-center gap-3 border-b border-line px-5">
+              <span className="inline-flex items-center rounded-md bg-sumi px-2.5 py-1.5">
+                <img src="/neo-logo.svg" alt="NEO" className="h-5 w-auto object-contain" />
               </span>
               <button
                 type="button"
@@ -1544,7 +1692,7 @@ export default function App() {
               <div className="relative">
                 <Icon
                   name="search"
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                  className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
                 />
                 <input
                   type="search"
@@ -1552,12 +1700,12 @@ export default function App() {
                   onChange={(event) => setChatQuery(event.target.value)}
                   aria-label="Search chats"
                   placeholder="Search chats…"
-                  className="h-9 w-full rounded-lg border border-line bg-card pl-9 pr-3 text-[13px] outline-none placeholder:uppercase placeholder:tracking-wide placeholder:text-muted focus:border-action"
+                  className="h-9 w-full rounded-lg border border-line bg-card pl-[34px] pr-3 text-[13px] outline-none placeholder:uppercase placeholder:tracking-wide placeholder:text-muted focus:border-action"
                 />
               </div>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4">
+            <div className="neo-chat-list min-h-0 flex-1 overflow-y-auto pb-4">
               {chatGroups.length === 0 && (
                 <p className="px-2.5 py-5 text-[13px] text-muted">
                   {query ? 'No matching chats.' : 'No chats yet.'}
@@ -1567,20 +1715,18 @@ export default function App() {
                 <section key={group.name}>
                   <h2 className="px-2.5 pb-2 pt-5 text-[11px] font-bold uppercase tracking-wider text-ink">
                     {group.name}
-                  </h2>
-                  <ul className="space-y-1">
+                  </h2>                  <ul className="space-y-1">
                     {group.items.map((chat) => {
                       const isActive = chat.id === activeChatId
                       const isRunning = chat.id === activeRun?.chatId
-                      const failed = Boolean(chat.messages[chat.messages.length - 1]?.error)
                       return (
                         <li
                           key={chat.id}
                           aria-current={isActive ? 'true' : undefined}
                           className={`group relative flex items-center rounded-lg border transition ${
                             isActive
-                              ? 'border-transparent bg-selected text-action shadow-[inset_4px_0_0_var(--color-action)]'
-                              : 'border-transparent text-ink hover:bg-selected/60'
+                              ? 'border-line bg-card'
+                              : 'border-transparent text-ink hover:bg-card'
                           }`}
                         >
                           {chat.id === editingId ? (
@@ -1594,31 +1740,23 @@ export default function App() {
                                 if (event.key === 'Enter') commitRename(chat.id)
                                 if (event.key === 'Escape') setEditingId(null)
                               }}
-                              className="w-full rounded-lg bg-card px-3 py-2.5 text-[14px] text-ink outline-none"
+                              className="w-full rounded-lg bg-card px-[9px] py-2.5 text-[14px] text-ink outline-none"
                             />
                           ) : (
                             <>
                               <button
                                 type="button"
                                 onClick={() => selectChat(chat.id)}
-                                className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left text-[14px]"
+                                className="flex min-w-0 flex-1 items-center gap-1 py-2.5 pl-[9px] pr-[9px] text-left transition-[padding] group-hover:pr-[5.5rem] focus-within:pr-[5.5rem]"
                               >
-                                <span className="flex w-4 shrink-0 justify-center">
-                                  {isRunning ? (
-                                    <Icon name="play" filled className="h-3 w-3 text-action" />
-                                  ) : failed ? (
-                                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-warning text-[11px] font-bold text-ink">!</span>
-                                  ) : (
-                                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-success/20 text-success-ink">
-                                      <Icon name="check" className="h-3 w-3" />
-                                    </span>
+                                <span className={`min-w-0 truncate text-[13.5px] leading-5 ${isActive ? 'font-semibold text-selected-ink' : 'font-normal'}`}>
+                                  {isRunning && (
+                                    <Icon name="play" filled className="mr-1 inline h-2.5 w-2.5 align-middle text-action" />
                                   )}
-                                </span>
-                                <span className={`truncate ${isActive ? 'font-semibold' : ''}`}>
                                   {chat.title}
                                 </span>
                               </button>
-                              <div className="flex w-0 shrink-0 items-center overflow-hidden opacity-0 focus-within:w-auto focus-within:pr-1.5 focus-within:opacity-100 group-hover:w-auto group-hover:pr-1.5 group-hover:opacity-100">
+                              <div className="pointer-events-none absolute right-1.5 top-1/2 z-10 flex -translate-y-1/2 items-center rounded-md bg-inherit opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
                                 <button
                                   type="button"
                                   onClick={() => togglePin(chat.id)}
@@ -1639,7 +1777,7 @@ export default function App() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => deleteChat(chat.id)}
+                                  onClick={() => requestDeleteChat(chat)}
                                   title="Delete chat"
                                   aria-label="Delete chat"
                                   className="rounded-md p-1.5 text-muted hover:bg-card hover:text-danger"
@@ -1660,7 +1798,7 @@ export default function App() {
             <div className="border-t border-line px-4 py-3">
               <p
                 title="Chat history is saved in this browser."
-                className="flex items-center gap-2.5 px-2 py-2 text-[13px] text-muted"
+                className="flex items-center gap-2.5 px-2.5 py-2 text-[13px] text-muted"
               >
                 <Icon name="info" />
                 Saved locally
@@ -1671,76 +1809,82 @@ export default function App() {
                   if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
                   setHistoryOpen(true)
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[14px] text-ink hover:bg-selected"
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[14px] text-ink hover:bg-selected"
               >
                 <Icon name="history" />
                 Task history
               </button>
               <button
                 type="button"
-                disabled={Boolean(activeRun)}
                 onClick={() => {
                   if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
-                  setModelOpen(true)
+                  setSettingsOpen(true)
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-[14px] text-ink hover:bg-selected disabled:opacity-40"
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[14px] text-ink hover:bg-selected"
               >
                 <Icon name="settings" />
                 Settings
               </button>
             </div>
 
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize chat history"
-              title="Drag to resize"
-              onPointerDown={startResize}
-              onPointerMove={moveResize}
-              onPointerUp={endResize}
-              onLostPointerCapture={endResize}
-              className={`absolute right-0 top-0 z-20 h-full w-2 translate-x-1/2 cursor-col-resize touch-none transition ${
-                resizing ? 'bg-action/40' : 'bg-transparent hover:bg-action/20'
-              }`}
-            />
-          </aside>
-        </>
-      )}
+          </div>
+        </div>
 
-      <main className="relative flex min-w-0 flex-1 flex-col bg-canvas">
-        <header className="paper-grain flex min-h-[70px] shrink-0 items-center gap-3 border-b border-line bg-panel px-4 py-3 sm:px-6">
-          {!sidebarOpen && (
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Open chat history"
-              title="Open chat history"
-              className="rounded-lg p-2 text-muted hover:bg-selected hover:text-ink"
-            >
-              <Icon name="menu" className="h-5 w-5" />
-            </button>
-          )}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize chat history"
+          title="Drag to resize"
+          onPointerDown={startResize}
+          onPointerMove={moveResize}
+          onPointerUp={endResize}
+          onLostPointerCapture={endResize}
+          className={`absolute right-0 top-0 z-20 h-full w-2 translate-x-1/2 cursor-col-resize touch-none transition ${
+            resizing ? 'bg-action/40' : 'bg-transparent hover:bg-action/20'
+          } ${sidebarOpen ? '' : 'pointer-events-none'}`}
+        />
+      </aside>
+
+      <main className="neo-main relative flex min-w-0 flex-1 flex-col bg-canvas">
+        <header className="paper-grain flex min-h-[52px] shrink-0 items-center gap-3 border-b border-line bg-panel px-4 py-1.5 sm:px-6">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Open chat history"
+            title="Open chat history"
+            tabIndex={sidebarOpen ? -1 : 0}
+            aria-hidden={sidebarOpen}
+            className={`shrink-0 overflow-hidden rounded-lg text-muted transition-[width,padding,opacity,margin-left] duration-300 ease-out hover:bg-selected hover:text-ink ${
+              sidebarOpen
+                ? 'pointer-events-none -ml-3 w-0 p-0 opacity-0'
+                : 'ml-0 w-9 p-2 opacity-100'
+            }`}
+          >
+            <Icon name="menu" className="h-5 w-5" />
+          </button>
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex min-w-0 items-center gap-2.5">
               <h1 className="truncate text-[17px] font-semibold">
                 {activeChat?.title || 'New task'}
               </h1>
-              <span
-                className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-0.5 text-[13px] font-medium ${
-                  connected
-                    ? 'border-success/40 bg-success/15 text-success-ink'
-                    : 'border-line-strong bg-card text-muted'
-                }`}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${connected ? 'bg-success' : 'bg-muted'}`}
-                />
-                {connected ? 'Connected' : 'Offline'}
-              </span>
             </div>
             {runControls && (
               <div className="flex flex-wrap items-center gap-2 text-[13px]">
-                <span className="rounded-md border border-running-ink/20 bg-running px-2.5 py-1 font-mono text-running-ink">
+                <span
+                  className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 font-mono text-[12px] font-medium ${
+                    runControls.approval
+                      ? 'border-warning/60 bg-warning-tint text-warning-ink'
+                      : 'border-line-strong bg-card text-ink'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      runControls.approval || runControls.paused
+                        ? 'bg-warning'
+                        : 'animate-pulse bg-action'
+                    }`}
+                  />
                   {runControls.approval
                     ? 'Waiting for approval'
                     : runControls.paused
@@ -1799,8 +1943,7 @@ export default function App() {
         )}
 
         {hasMessages ? (
-          <>
-            <div className="chat-scene flex min-h-0 flex-1 flex-col">
+          <div className="chat-scene flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 overflow-y-auto">
               <div className="mx-auto w-full max-w-[696px] space-y-7 px-4 py-8 sm:px-6">
                 {activeChat.messages.map((message) => (
@@ -1813,11 +1956,10 @@ export default function App() {
                 <div ref={endRef} />
               </div>
             </div>
-            </div>
-            <div className="paper-grain border-t border-line px-4 py-5 sm:px-6">
+            <div className="shrink-0 px-4 pb-5 pt-2 sm:px-6">
               <div className="mx-auto w-full max-w-[648px]">{composer}</div>
             </div>
-          </>
+          </div>
         ) : (
           <div className="chat-scene flex flex-1 flex-col items-center justify-center px-4 sm:px-6">
             <div className="w-full max-w-[648px] translate-y-[7vh]">
@@ -1830,6 +1972,36 @@ export default function App() {
         )}
       </main>
 
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        theme={theme}
+        onThemeChange={setTheme}
+        resolvedTheme={resolvedTheme}
+        sidebarWidth={sidebarWidth}
+        executionMode={executionMode}
+        modelName={aiConfig.model}
+        connected={connected}
+        providerConfig={aiConfig}
+        providerDraft={providerDraft}
+        onProviderChange={changeProviderDraft}
+        onProviderSave={saveProvider}
+        onProviderTest={testProvider}
+        providerStatus={providerStatus}
+        providerTesting={providerTesting}
+        providerModels={providerModels}
+        onResetLayout={() => {
+          setSidebarWidth(288)
+          setPanelWidth(420)
+        }}
+      />
+
+      <ConfirmDeleteChat
+        chat={chats.find((chat) => chat.id === pendingDeleteId) || null}
+        onCancel={() => setPendingDeleteId(null)}
+        onConfirm={confirmDeleteChat}
+      />
+
       <TaskHistory
         open={historyOpen}
         onClose={() => setHistoryOpen(false)}
@@ -1841,22 +2013,25 @@ export default function App() {
         }}
       />
 
-      {panelOpen && (
-        <>
-          <div
-            className="fixed inset-0 z-30 bg-sumi/40 xl:hidden"
-            onClick={() => setPanelOpen(false)}
-          />
-          <aside
-            aria-label="Live browser"
-            className="fixed inset-y-0 right-0 z-40 flex w-[320px] max-w-[90vw] 2xl:w-[400px] paper-grain shrink-0 flex-col border-l border-line bg-panel xl:relative"
-          >
-            <div className="flex h-[70px] shrink-0 items-center gap-2.5 border-b border-line px-5">
-              <span
-                className={`h-2.5 w-2.5 rounded-full ${
-                  previewSrc && previewLive ? 'bg-success' : 'bg-line-strong'
-                }`}
-              />
+      <div
+        aria-hidden="true"
+        className={`fixed inset-0 z-30 bg-sumi/40 transition-opacity duration-300 xl:hidden ${
+          panelOpen ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+        onClick={() => setPanelOpen(false)}
+      />
+      <aside
+        aria-label="Live browser"
+        aria-hidden={!panelOpen}
+        inert={!panelOpen}
+        className={`neo-sidebar-right ${panelOpen ? 'is-open' : ''} ${
+          panelResizing ? 'is-resizing select-none' : ''
+        }`}
+        style={{ '--sidebar-width': `${panelWidth}px` }}
+      >
+        <div className="neo-sidebar-clip">
+          <div className="neo-sidebar-content paper-grain bg-panel">
+            <div className="flex h-[52px] shrink-0 items-center gap-2.5 border-b border-line px-5">
               <h2 className="text-[13px] font-bold uppercase tracking-wider">Live browser</h2>
               <button
                 type="button"
@@ -1883,8 +2058,7 @@ export default function App() {
                       className="max-h-[420px] w-full object-contain object-top"
                     />
                     {previewLive && (
-                      <span className="absolute left-2 top-2 flex items-center gap-1.5 rounded-md bg-sumi/85 px-2 py-0.5 text-[11px] font-medium text-on-accent">
-                        <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                      <span className="absolute left-2 top-2 rounded-md bg-sumi/85 px-2 py-0.5 text-[11px] font-medium text-on-accent">
                         Live
                       </span>
                     )}
@@ -1943,17 +2117,12 @@ export default function App() {
                           target="_blank"
                           rel="noreferrer"
                           title={url}
-                          className={`flex items-center gap-2.5 rounded-lg border bg-card px-3 py-2.5 font-mono text-[13px] hover:border-line-strong ${
+                          className={`flex items-center rounded-lg border bg-card px-3 py-2.5 font-mono text-[13px] hover:border-line-strong ${
                             index === 0
-                              ? 'border-action/40 text-action'
+                              ? 'border-action/40 text-link'
                               : 'border-line text-ink'
                           }`}
                         >
-                          <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${
-                              index === 0 ? 'bg-action' : 'bg-line-strong'
-                            }`}
-                          />
                           <span className="truncate">
                             {url.replace(/^https?:\/\/(www\.)?/, '')}
                           </span>
@@ -1964,9 +2133,29 @@ export default function App() {
                 </section>
               )}
             </div>
-          </aside>
-        </>
-      )}
+          </div>
+        </div>
+
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize live browser panel"
+          aria-valuemin={320}
+          aria-valuemax={900}
+          aria-valuenow={panelWidth}
+          aria-hidden={!panelOpen}
+          tabIndex={panelOpen ? 0 : -1}
+          title="Drag or use arrow keys to resize"
+          onPointerDown={startPanelResize}
+          onPointerMove={movePanelResize}
+          onPointerUp={endPanelResize}
+          onLostPointerCapture={endPanelResize}
+          onKeyDown={nudgePanelWidth}
+          className={`absolute left-0 top-0 z-20 h-full w-2 -translate-x-1/2 cursor-col-resize touch-none transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${
+            panelResizing ? 'bg-action/40' : 'bg-transparent hover:bg-action/20'
+          } ${panelOpen ? '' : 'pointer-events-none'}`}
+        />
+      </aside>
     </div>
   )
 }

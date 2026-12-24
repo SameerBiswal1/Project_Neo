@@ -171,7 +171,8 @@ function parseYouTubeTrailerPlay(message) {
     const play = /\b(?:play|watch)\s+(.+)$/i.exec(text);
     if (play) base = cleanBase(play[1]);
   }
-  if (!base || /\btrailer\b/i.test(base) && base.toLowerCase() === 'trailer') return null;
+  if (!base || (/\btrailer\b/i.test(base) && base.toLowerCase() === 'trailer')) return null;
+  if (isChoiceDelegationQuery(base)) return null;
   const query = /\btrailer\b/i.test(base) ? base : `${base} trailer`;
   return { query };
 }
@@ -193,6 +194,35 @@ function cutFastClause(value) {
 // loop vs ~10s total for a whole deterministic trailer task). Returns a
 // descriptor or null; anything complex falls through to the model loop.
 // Orders: YouTube trailer and WhatsApp send are handled by earlier parsers.
+//
+// Requests where the user delegates the choice ("play a song as you like",
+// "play any video", "play some music") are NOT literal search queries. Leave
+// them to the model so it can pick something concrete instead of searching the
+// meta-instruction word-for-word (which surfaced a random "a song as you like"
+// result).
+const CHOICE_DELEGATION = /\b(?:as|whatever|anything|something|any(?:thing)?)\s+(?:you|u)\s+(?:like|want|prefer|choose|pick|feel\s+like)\b|\bof\s+your\s+(?:choice|choosing|liking)\b|\b(?:your|own)\s+(?:choice|favorite|favourite|pick)\b|\b(?:something|anything|whatever)\b(?!\s+(?:called|named|titled|by|from|about|that|which))|\b(?:any|some|a|random|whatever)\s+(?:song|songs|video|videos|music|movie|movies|tune|tunes|track|tracks|one)\b(?!\s+(?:called|named|titled|by|from|about|that|which))/i;
+
+function isChoiceDelegationQuery(value) {
+  return CHOICE_DELEGATION.test(String(value || ''));
+}
+
+// "open youtube and play a song as you like", "play something on youtube",
+// "search a song as you like and play it": a YouTube play request where the
+// user delegated what to play instead of naming a title. Handled by a direct
+// path that asks the model for a concrete choice and then uses the fast
+// YouTube search/open logic. Explicit titles ("play despacito") stay fast too.
+const PLAY_ANY_MEDIA = /\b(?:play|watch)\s+(?:me\s+)?(?:(?:a|an|some|any|the|random|whatever)\s+)?(?:song|songs|music|tune|tunes|track|tracks|video|videos|movie|movies|clip|clips|something|anything|whatever|one)\b(?!\s+(?:called|named|titled|by|from|about|that|which))/i;
+const SEARCH_ANY_MEDIA = /\bsearch(?:\s+for)?\s+(?:(?:a|an|some|any|the|random|whatever)\s+)?(?:song|songs|music|tune|tunes|track|tracks|video|videos|movie|movies|clip|clips|something|anything|whatever)\b/i;
+
+function parseYouTubeChoicePlay(message) {
+  const text = String(message || '').trim().replace(/\s+/g, ' ');
+  if (!text || FAST_BLOCKED_VERBS.test(text)) return null;
+  if (!/\byoutube\b/i.test(text) || !/\b(?:play|watch)\b/i.test(text)) return null;
+  if (!isChoiceDelegationQuery(text)) return null;
+  if (!PLAY_ANY_MEDIA.test(text) && !(SEARCH_ANY_MEDIA.test(text) && /\bplay\b/i.test(text))) return null;
+  return { request: text };
+}
+
 function parseFastCommand(message) {
   const text = String(message || '').trim().replace(/\s+/g, ' ');
   if (!text || FAST_BLOCKED_VERBS.test(text)) return null;
@@ -203,13 +233,13 @@ function parseFastCommand(message) {
     if (search) {
       const rest = search[1].trim();
       const query = cutFastClause(rest).replace(/\s+on\s+youtube\.?$/i, '').trim();
-      if (!query) return null;
+      if (!query || isChoiceDelegationQuery(query)) return null;
       return { kind: 'youtubeSearch', query, play: /\b(?:^|\s)(?:and\s+then|then|and)?\s*(?:play|watch|open)\b/i.test(rest) };
     }
     const play = /\b(?:play|watch)\s+(.+)$/i.exec(text);
     if (play) {
       const query = cutFastClause(play[1]).replace(/^(?:the\s+)/i, '').replace(/\s+on\s+youtube\.?$/i, '').trim();
-      if (query) return { kind: 'youtubeSearch', query, play: true };
+      if (query && !isChoiceDelegationQuery(query)) return { kind: 'youtubeSearch', query, play: true };
     }
     // "open youtube" with nothing else falls through to simple open below.
   }
@@ -229,7 +259,7 @@ function parseFastCommand(message) {
     const site = FAST_SEARCH_SITES.find((s) => new RegExp(`\\b${s}\\b`, 'i').test(text) && s !== 'youtube');
     if (site) {
       const query = cutFastClause(searchAny[1]).replace(new RegExp(`\\s+on\\s+${site}\\.?$`, 'i'), '').trim();
-      if (query) return { kind: 'siteSearch', site, query };
+      if (query && !isChoiceDelegationQuery(query)) return { kind: 'siteSearch', site, query };
     }
     return null;
   }
@@ -488,12 +518,10 @@ async function runChatMessage(message, {
   approveAction = null,
   memory = [],
 } = {}) {
-  // A user closing the task tab MID-RUN is a clean stop, but a flagged closed
-  // tab must not block the NEXT run: starting a task tab is what clears the
-  // flag, so let this run open its tab first. Otherwise the stop check at the
-  // top of the loop fires before that code can ever run, and one closed tab
-  // poisons every later command (the "Task tab was closed." deadlock).
-  const userClosedTab = isTaskTabClosed();
+  // A user closing the task tab MID-RUN is a clean stop, but a stale closed-tab
+  // flag from an earlier run must not block THIS run: stopNow() only watches
+  // for a closure once this run has actually opened the browser. Starting the
+  // task tab clears the flag, and chat-only replies never start it at all.
   const stopNow = () => shouldStop() || (browserStarted && isTaskTabClosed());
   const config = ai.getRuntimeConfig();
   const emit = (event) => {
@@ -864,7 +892,33 @@ async function runChatMessage(message, {
   // Fast path for simple one-intent commands (open a site, search, play the
   // first YouTube result). Skipping the model rounds is the biggest speed
   // win available: each round costs roughly 10-20s with the local model.
-  const fast = parseFastCommand(message);
+  let fast = parseFastCommand(message);
+  if (!fast && !shouldStop()) {
+    const ytChoice = parseYouTubeChoicePlay(message);
+    if (ytChoice) {
+      emit({ type: 'status', label: 'Choosing something you might like\u2026' });
+      try {
+        const picked = await ai.pickSearchQuery({
+          message,
+          history: chatHistory,
+          memory,
+          config,
+          shouldStop,
+          timeoutMs: 15000,
+        });
+        if (stopNow() || shouldStop()) throw new StopError();
+        if (picked?.query) {
+          fast = { kind: 'youtubeSearch', query: picked.query, play: true };
+          emit({
+            type: 'status',
+            label: picked.source === 'model' ? `Picked "${picked.query}" for you.` : `Using "${picked.query}" for you.`,
+          });
+        }
+      } catch (error) {
+        if (error instanceof StopError || stopNow() || shouldStop()) throw new StopError();
+      }
+    }
+  }
   if (fast && !shouldStop()) {
     const runFastStep = async (rawAction, fn) => {
       if (stopNow()) throw new StopError();
@@ -942,8 +996,19 @@ async function runChatMessage(message, {
           if (!/youtube\.com\/(watch|shorts)|\.be\//.test(lastInfo.url || '')) {
             throw new Error('The first result did not open as a video.');
           }
-          const cleanTitle = String(lastInfo.title || '').replace(/\s*-\s*YouTube$/i, '').trim();
-          fastAnswer = cleanTitle ? `Now playing: ${cleanTitle}` : 'The video is now playing.';
+          // YouTube sets document.title asynchronously after a watch page
+          // opens. Wait briefly so the reply names the real video instead of
+          // showing the bare site title "YouTube".
+          let cleanTitle = String(lastInfo.title || '').replace(/\s*-\s*YouTube$/i, '').trim();
+          for (let attempt = 0; attempt < 8 && (!cleanTitle || /^youtube$/i.test(cleanTitle)); attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            if (stopNow()) throw new StopError();
+            lastInfo = await getPageInfo().catch(() => lastInfo);
+            cleanTitle = String(lastInfo.title || '').replace(/\s*-\s*YouTube$/i, '').trim();
+          }
+          fastAnswer = cleanTitle && !/^youtube$/i.test(cleanTitle)
+            ? `Now playing: ${cleanTitle}`
+            : 'The video is now playing.';
         } else {
           fastAnswer = `Search results for "${fast.query}" are on YouTube.`;
         }
@@ -992,11 +1057,10 @@ async function runChatMessage(message, {
 
   const transcript = [];
   let answer = '';
-  // The user already closed the last task tab; open a fresh one for this run
-  // instead of stopping before the conversation can start.
-  if (userClosedTab && !shouldStop()) {
-    await startBrowserOnce();
-  }
+  // Do NOT open the browser just because a previous task tab was closed:
+  // a greeting like "hello" is plain conversation and must not spawn a blank
+  // task tab. The tab is started lazily by the first real browser action (or
+  // the wantsAction observation below); startTaskTab() clears the stale flag.
   const wantsAction = looksLikeActionRequest(message);
   let forcedPushes = 0;
 
@@ -1269,6 +1333,7 @@ module.exports = {
   parseWhatsAppSend,
   parseWhatsAppCall,
   parseYouTubeTrailerPlay,
+  parseYouTubeChoicePlay,
   parseFastCommand,
   splitCommandLines,
   actionSignature,

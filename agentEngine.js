@@ -131,7 +131,7 @@ async function runAgentCommand(command, {
     }
     throw error;
   }
-  await startTaskTab(); // focus/create the task tab deliberately at run start
+  await startTaskTab(); // create the task tab in the background, staying on Neo
   tabOpened = true;
 
   const steps = [];        // checklist labels shown in the UI
@@ -269,7 +269,7 @@ async function runAgentCommand(command, {
       turns.push({ decision, step: label, status: 'ok', page, result: summarizeResult(part, action) });
       log.push({ step: label, status: 'ok', url: page.url });
       emit({ type: 'result', label, status: 'ok', url: page.url });
-      // Focus stays on the task tab (never switched back to Neo).
+      // Focus stays on the Neo tab; task tabs stay in the background.
     } catch (error) {
       if (error instanceof StopError || stopNow()) throw new StopError();
       failures += 1;

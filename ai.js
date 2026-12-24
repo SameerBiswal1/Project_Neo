@@ -478,6 +478,129 @@ async function chatReply(transcript, { history = [], message, config = loadConfi
   return String(text || '').trim();
 }
 
+// ---- Delegated choices ("play a song as you like") -----------------------
+// The user delegates the choice to Neo. Searching that meta-instruction
+// literally returns random noise, and the full tool loop is too slow/erratic
+// for a single "pick something and play it" decision. Ask the model for one
+// concrete suggestion, then let the deterministic YouTube path search/open it.
+// If the provider is slow or unavailable, a well-known song keeps the request
+// useful instead of failing.
+const FALLBACK_SONG_CHOICES = [
+  'Shape of You Ed Sheeran',
+  'Blinding Lights The Weeknd',
+  'Despacito Luis Fonsi',
+  'Levitating Dua Lipa',
+  'Uptown Funk Mark Ronson',
+];
+const FALLBACK_VIDEO_CHOICES = [
+  'funny cat videos',
+  'NASA earth from space',
+  'amazing magic tricks',
+];
+const META_CHOICE_QUERY = /\b(?:as\s+(?:you|u)\s+(?:like|want|prefer|choose|pick|feel\s+like)|of\s+your\s+(?:choice|choosing|liking)|your\s+(?:own\s+)?(?:choice|favorite|favourite|pick)|(?:whatever|anything|something)\s+(?:you|u)\s+(?:like|want|prefer|choose|pick))\b/i;
+const GENERIC_MEDIA_QUERY = /^(?:(?:a|an|some|any|random|whatever)\s+)?(?:songs?|music|tunes?|tracks?|videos?|movies?|clips?|one|something|anything|whatever)$/i;
+
+// Turn a model answer ("I'd pick 'Shape of You' by Ed Sheeran.") into a clean
+// search query, or '' when it repeated the user's meta-instruction instead of
+// making a concrete choice.
+function sanitizePickedQuery(value) {
+  let text = String(value || '').trim();
+  if (!text) return '';
+  text = text.replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/i, '').trim();
+  text = text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || '';
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object') {
+      text = String(parsed.query || parsed.search_query || parsed.title || parsed.answer || '');
+    }
+  } catch { /* plain text */ }
+  text = text.replace(/^(?:query|search\s+query|youtube\s+search|search|song|suggestion|answer)\s*:\s*/i, '').trim();
+  const quoted = /["\u201c\u201d]([^"\u201c\u201d]{2,80})["\u201c\u201d]/.exec(text)
+    || /(?:^|\s)'([^']{2,80})'(?=\s|$|[.,!?])/.exec(text);
+  if (quoted) {
+    text = quoted[1];
+  } else {
+    text = text
+      .replace(/^(?:sure[!,.]*\s*)?(?:i(?:'d| would)?\s*(?:pick|choose|play|suggest|recommend)|let'?s\s+play|how\s+about|try)\s+/i, '')
+      .trim();
+  }
+  text = text.replace(/^\s*[-*\u2022\d.)]+\s*/, '').replace(/\s+/g, ' ').replace(/[\s.!?,;:]+$/, '').trim();
+  text = text.replace(/\s+(?:on\s+)?youtube\.?$/i, '').trim();
+  if (!text || text.length > 80 || text.split(/\s+/).length > 12) return '';
+  if (META_CHOICE_QUERY.test(text) || GENERIC_MEDIA_QUERY.test(text)) return '';
+  return text;
+}
+
+function fallbackSearchQuery(message, history = [], memory = []) {
+  const wantsMusic = /\b(song|songs|music|tune|tunes|track|tracks|sing|singer|playlist|melody)\b/i.test(String(message || ''));
+  const pool = wantsMusic ? FALLBACK_SONG_CHOICES : FALLBACK_VIDEO_CHOICES;
+  const context = [
+    ...(Array.isArray(history) ? history : []).map((entry) => String(entry?.text || '')),
+    ...(Array.isArray(memory) ? memory : []).map((task) => `${task?.command || ''} ${task?.title || ''}`),
+  ].join(' ').toLowerCase();
+  return pool.find((item) => !context.includes(item.toLowerCase().split(' ')[0])) || pool[0];
+}
+
+async function pickSearchQuery({
+  message,
+  history = [],
+  memory = [],
+  config = loadConfig(),
+  shouldStop = () => false,
+  timeoutMs = null,
+} = {}) {
+  const system = `You choose a concrete search query for NEO, a browser assistant.
+
+The user delegated the choice to you (for example "play a song as you like" or "play something on YouTube"). Pick something specific they are likely to enjoy.
+Rules:
+- Reply ONLY with valid JSON: {"query":"..."}.
+- Never repeat the user's meta-instruction ("a song as you like", "something", "anything", "whatever") as the query.
+- For music/song requests choose ONE specific, widely-known song title with the artist (e.g. "Shape of You Ed Sheeran").
+- For other video requests choose ONE specific, well-known topic or title.
+- Keep the query 1-8 words, without the word YouTube and without quotes or explanations.
+- Use recent conversation or recent tasks only when they clearly show the user's taste.`;
+  const recentConversation = (Array.isArray(history) ? history : [])
+    .slice(-6)
+    .map((entry) => ({
+      role: entry?.role === 'assistant' ? 'assistant' : 'user',
+      text: String(entry?.text || '').slice(0, 300),
+    }))
+    .filter((entry) => entry.text);
+  const recentTasks = (Array.isArray(memory) ? memory : [])
+    .slice(0, 5)
+    .map((task) => ({
+      command: String(task?.command || '').slice(0, 200),
+      result: String(task?.title || '').slice(0, 120),
+    }))
+    .filter((task) => task.command);
+  const user = JSON.stringify({
+    request: String(message || '').slice(0, 500),
+    recentConversation,
+    recentTasks,
+  });
+  const limit = Math.max(5000, Math.min(Number(timeoutMs) || 25000, Number(config.answerTimeoutMs) || 45000));
+  try {
+    const { text } = await chatWithProvider(
+      [{ role: 'system', content: system }, { role: 'user', content: user }],
+      { config, timeoutMs: limit, shouldStop, json: true }
+    );
+    let candidate = '';
+    try {
+      const parsed = extractJson(text);
+      if (parsed && typeof parsed === 'object') {
+        candidate = parsed.query || parsed.search_query || parsed.title || parsed.answer || '';
+      }
+    } catch { /* fall back to raw text */ }
+    if (!candidate) candidate = text;
+    const query = sanitizePickedQuery(candidate);
+    if (query) return { query, source: 'model' };
+  } catch (error) {
+    if (shouldStop()) throw error;
+    console.warn(`[neo] could not ask the model to pick a search query (${error.message}); using a sensible fallback.`);
+  }
+  return { query: fallbackSearchQuery(message, history, memory), source: 'fallback' };
+}
+
 async function finalizeResponse(command, context, { config = loadConfig(), shouldStop = () => false } = {}) {
   if (shouldStop()) throw new Error('Stopped by user.');
   const completed = context.completed !== false;
@@ -530,6 +653,9 @@ module.exports = {
   decideNextAction,
   parseToolCallJson,
   textToDecision,
+  pickSearchQuery,
+  sanitizePickedQuery,
+  fallbackSearchQuery,
   chatReply,
   finalizeResponse,
   testConnection,

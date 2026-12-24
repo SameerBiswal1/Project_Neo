@@ -1,8 +1,8 @@
 // Stage 1 unit checks: allowlist extensions, registry, prompt building.
 const { validatePlan, describeAIAction } = require('./aiPlan');
 const { toProviderTools, isSensitiveAction } = require('./toolRegistry');
-const { parseWhatsAppSend, parseWhatsAppCall, parseYouTubeTrailerPlay, parseFastCommand, splitCommandLines, actionSignature, usableObservation, goalLooksReached, expectedCallHint } = require('./chatEngine');
-const { parseToolCallJson, textToDecision } = require('./ai');
+const { parseWhatsAppSend, parseWhatsAppCall, parseYouTubeTrailerPlay, parseYouTubeChoicePlay, parseFastCommand, splitCommandLines, actionSignature, usableObservation, goalLooksReached, expectedCallHint } = require('./chatEngine');
+const { parseToolCallJson, textToDecision, sanitizePickedQuery, fallbackSearchQuery } = require('./ai');
 const { normalizeTargetLabel, samePageUrl } = require('./controller');
 const pm = require('./promptManager');
 
@@ -256,6 +256,71 @@ t('fast command parser covers simple tasks only', () => {
       throw new Error(`should fall through to model loop: ${input} -> ${JSON.stringify(parseFastCommand(input))}`);
     }
   }
+});
+t('delegated choices fall through to the model instead of literal search', () => {
+  const vague = [
+    'open youtube and play a song as you like',
+    'open youtube and play some music',
+    'play something on youtube',
+    'open youtube search a song as you like and play it',
+    'play any video on youtube',
+    'open youtube and play a song',
+  ];
+  for (const input of vague) {
+    if (parseFastCommand(input) !== null) throw new Error(`delegated choice fast-pathed: ${input} -> ${JSON.stringify(parseFastCommand(input))}`);
+  }
+  const explicit = parseFastCommand('open youtube and play despacito');
+  if (!explicit || explicit.kind !== 'youtubeSearch' || explicit.query !== 'despacito' || explicit.play !== true) {
+    throw new Error(`explicit play should stay fast: ${JSON.stringify(explicit)}`);
+  }
+  const prompt = pm.chatSystemPrompt({});
+  if (!/meta-instruction/.test(prompt) || !/popular query/.test(prompt)) {
+    throw new Error('chat prompt missing delegated-choice guidance');
+  }
+});
+t('delegated YouTube requests get a concrete query before the fast play path', () => {
+  const vague = [
+    'open youtube and play a song as you like',
+    'open youtube and play some music',
+    'play something on youtube',
+    'open youtube search a song as you like and play it',
+    'play any video on youtube',
+    'open youtube and play a song',
+  ];
+  for (const input of vague) {
+    if (!parseYouTubeChoicePlay(input)) throw new Error(`choice play not recognized: ${input}`);
+  }
+  const explicit = [
+    'open youtube and play despacito',
+    'play shape of you on youtube',
+    'play a song called Perfect on youtube',
+    'search lofi music on youtube',
+    'delete my account and play a song as you like on youtube',
+    'play a song as you like',
+  ];
+  for (const input of explicit) {
+    if (parseYouTubeChoicePlay(input)) throw new Error(`should not be choice play: ${input}`);
+  }
+  const cases = [
+    ['{"query":"Shape of You Ed Sheeran"}', 'Shape of You Ed Sheeran'],
+    ['Sure! I would pick "Blinding Lights" by The Weeknd.', 'Blinding Lights'],
+    ['Search query: Despacito Luis Fonsi', 'Despacito Luis Fonsi'],
+    ['Shape of You on YouTube', 'Shape of You'],
+    ['a song as you like', ''],
+    ['something', ''],
+    ['anything you want', ''],
+    ['', ''],
+  ];
+  for (const [raw, expected] of cases) {
+    const got = sanitizePickedQuery(raw);
+    if (got !== expected) throw new Error(`sanitize(${raw}) = ${JSON.stringify(got)}, expected ${JSON.stringify(expected)}`);
+  }
+  const fallback = fallbackSearchQuery('open youtube and play a song as you like');
+  if (!fallback || /as you like/i.test(fallback)) throw new Error(`bad fallback query: ${fallback}`);
+  const varied = fallbackSearchQuery('play a song as you like', [{ role: 'assistant', text: `Now playing: ${fallback}` }]);
+  if (varied === fallback) throw new Error('fallback should avoid the just-played choice when possible');
+  const videoFallback = fallbackSearchQuery('open youtube and play any video');
+  if (!videoFallback || /any video/i.test(videoFallback)) throw new Error(`bad video fallback: ${videoFallback}`);
 });
 t('whatsapp call request parsed to contact + kind', () => {
   const cases = [
