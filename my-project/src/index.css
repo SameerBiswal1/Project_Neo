@@ -20,9 +20,11 @@
   --color-cta: #c95a42;          /* vermilion seal: New Task */
   --color-cta-hover: #b44e38;
   --color-bubble: #2b4666;       /* indigo dye: the user's messages */
-  --color-selected: #d7dce0;     /* mist slate: active item, hover */
+  --color-selected: #e8dfcb;     /* warm washi sand: active item, hover */
+  --color-selected-ink: #a8452f; /* deep vermilion: active item's title on sand */
   --color-action: #3b5278;       /* slate indigo: send, avatar, focus */
   --color-action-hover: #314464;
+  --color-link: #3b5278;         /* inline links and active page URLs */
 
   /* Status. The *-ink and danger shades are darkened from the palette so that
      small text stays readable; the palette has no error colour of its own. */
@@ -43,6 +45,11 @@
   --color-scene-umber: #6b5a4e;
 
   --shadow-card: 0 1px 2px rgb(43 38 35 / 0.08), 0 4px 14px rgb(43 38 35 / 0.06);
+
+  /* One sans-serif typeface for the entire app. */
+  --font-sans: sans-serif;
+  --font-serif: sans-serif;
+  --font-mono: sans-serif;
 }
 
 @layer base {
@@ -51,38 +58,46 @@
     --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.17 0 0 0 0 0.15 0 0 0 0 0.14 0 0 0 0.09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
-  /* Dark theme placeholder. The palette is not designed yet, that prompt is
-     still to come. These values only keep the UI legible so choosing Dark does
-     not produce white panels. Replace this block when the dark direction lands. */
+  /* Moonlit indigo night theme: deep navy surfaces, slate-blue cards and a
+     snow-blue landscape backdrop. */
   :root[data-theme='dark'] {
     color-scheme: dark;
-    --color-canvas: #16130f;
-    --color-panel: #1c1815;
-    --color-card: #24201b;
-    --color-line: #3a332b;
-    --color-line-strong: rgb(245 239 224 / 0.28);
-    --color-sumi: #0e0c0a;
+    --color-canvas: #101a24;
+    --color-panel: #151924;
+    --color-card: #1a242e;
+    --color-line: #2b3747;
+    --color-line-strong: rgb(224 235 247 / 0.26);
+    --color-sumi: #070b12;
 
-    --color-ink: #efe7d4;
-    --color-muted: #a79c8c;
-    --color-on-accent: #16130f;
+    --color-ink: #e8eef5;
+    --color-muted: #96a3b3;
+    --color-on-accent: #f7f2e7;
 
-    --color-cta: #e2725a;
-    --color-cta-hover: #ef8770;
-    --color-bubble: #3b5f8a;
-    --color-selected: #332c25;
-    --color-action: #8aa7d0;
-    --color-action-hover: #a2bce0;
+    --color-cta: #bd452f;
+    --color-cta-hover: #cf5139;
+    --color-bubble: #1e3658;
+    --color-selected: #213141;
+    --color-selected-ink: #a9c8ee;
+    --color-action: #4b6b94;
+    --color-action-hover: #5d7fab;
+    --color-link: #8fb4ee;
 
-    --color-success: #6fa88a;
-    --color-success-ink: #a8d4bb;
-    --color-running: #2c2839;
-    --color-running-ink: #b9b2cc;
+    --color-success: #63b189;
+    --color-success-ink: #a3d9bb;
+    --color-running: #232d3a;
+    --color-running-ink: #b8c5d6;
     --color-warning: #e0b062;
     --color-warning-ink: #f0cf95;
     --color-warning-tint: #3a2f1c;
     --color-danger: #e07a63;
     --color-danger-tint: #3a211b;
+
+    --color-scene-sky: #16283a;
+    --color-scene-snow: #a9bccd;
+    --color-scene-pine: #293c4a;
+    --color-scene-umber: #2c3947;
+
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 14px rgb(0 0 0 / 0.25);
 
     --paper-grain: none;
   }
@@ -118,9 +133,126 @@
   border-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48'%3E%3Cpath fill='none' stroke='%232B2623' stroke-width='2' d='M14 1H34A13 13 0 0 0 47 14V34A13 13 0 0 0 34 47H14A13 13 0 0 0 1 34V14A13 13 0 0 0 14 1Z'/%3E%3C/svg%3E") 16 stretch;
 }
 
+/* Side panels: slide over the page on narrow screens; on wide screens they
+   animate their flex width so the workspace reflows smoothly. */
+.neo-sidebar-left,
+.neo-sidebar-right {
+  display: flex;
+  flex-shrink: 0;
+  width: var(--sidebar-width);
+  transition:
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.neo-sidebar-left {
+  position: fixed;
+  inset-block: 0;
+  left: 0;
+  z-index: 40;
+  max-width: 85vw;
+  transform: translateX(-100%);
+}
+
+.neo-sidebar-left.is-open {
+  transform: translateX(0);
+}
+
+.neo-sidebar-right {
+  position: fixed;
+  inset-block: 0;
+  right: 0;
+  z-index: 40;
+  max-width: 90vw;
+  transform: translateX(100%);
+}
+
+.neo-sidebar-right.is-open {
+  transform: translateX(0);
+}
+
+.neo-sidebar-left.is-resizing,
+.neo-sidebar-right.is-resizing {
+  transition: none;
+}
+
+.neo-sidebar-clip {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.neo-sidebar-content {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: var(--sidebar-width);
+  height: 100%;
+}
+
+.neo-sidebar-left .neo-sidebar-content {
+  max-width: 85vw;
+}
+
+.neo-sidebar-right .neo-sidebar-content {
+  max-width: 90vw;
+}
+
+@media (min-width: 1024px) {
+  .neo-sidebar-left {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    width: 0;
+    max-width: none;
+    transform: none;
+  }
+
+  .neo-sidebar-left.is-open {
+    width: var(--sidebar-width);
+    transform: none;
+  }
+
+  .neo-sidebar-left .neo-sidebar-content {
+    max-width: none;
+  }
+}
+
+@media (min-width: 1280px) {
+  .neo-sidebar-right {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    width: 0;
+    max-width: none;
+    transform: none;
+  }
+
+  .neo-sidebar-right.is-open {
+    width: var(--sidebar-width);
+    transform: none;
+  }
+
+  .neo-sidebar-right .neo-sidebar-content {
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .neo-sidebar-left,
+  .neo-sidebar-right {
+    transition-duration: 1ms;
+  }
+}
+
 /* Chat backdrop: one artwork used twice, clouds along the top and the
    landscape along the bottom, so it holds together at any height.
    Set --scene-art to none to switch it off. */
+.neo-main {
+  container-type: inline-size;
+}
+
 .chat-scene {
   --scene-art: url('./assets/washi-scene.webp');
   position: relative;
@@ -159,14 +291,44 @@
   mask-image: linear-gradient(to bottom, transparent, #000 30%);
 }
 
-/* ChatGPT-like system UI font stack (no external font download). */
-:root {
-  font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif,
-    "Apple Color Emoji", "Segoe UI Emoji";
+/* Moonlit backdrop: carry the artwork's night sky between the cloud canopy
+   and the snowfield at the artwork's own scale, so the scene keeps the
+   reference image's brightness and detail instead of falling into a dark gap. */
+:root[data-theme='dark'] .chat-scene {
+  --scene-art: url('./assets/washi-scene-night.webp');
+  --scene-row: calc(100cqw / 1399);
+  background-image: linear-gradient(
+    to bottom,
+    #0a1528 0,
+    #273d5d calc(137 * var(--scene-row)),
+    #354c70 calc(250 * var(--scene-row)),
+    #435d86 calc(100% - 440 * var(--scene-row)),
+    #596f92 calc(100% - 334 * var(--scene-row)),
+    #5a7195 100%
+  );
 }
 
-body {
-  font-family: inherit;
+:root[data-theme='dark'] .chat-scene::after {
+  aspect-ratio: 1399 / 440;
+  mask-image: linear-gradient(to bottom, transparent, #000 24.1%);
+}
+
+/* Use the sans-serif font everywhere, including code and technical logs. */
+:root {
+  font-family: sans-serif;
+}
+
+html,
+body,
+button,
+input,
+select,
+textarea,
+code,
+kbd,
+pre,
+samp {
+  font-family: sans-serif;
 }
 
 /* Click affordance.
@@ -225,8 +387,15 @@ input:disabled,
   scroll-margin-bottom: 1rem;
 }
 
-/* Subtle paper-toned scrollbars for chat history and long content. */
-* {
+/* Subtle paper-toned scrollbars for chat history and long content. Scoped to
+   scroll containers rather than *, because scrollbar-width on an element forces
+   display off -webkit-box in Chromium and silently breaks line-clamp ellipsis. */
+[class*='overflow-y-auto'],
+[class*='overflow-auto'],
+[class*='overflow-x-auto'],
+.overflow-y-auto,
+textarea,
+.neo-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--color-line) transparent;
 }
@@ -250,4 +419,16 @@ input:disabled,
 *::-webkit-scrollbar-thumb:hover {
   background: var(--color-muted);
   background-clip: content-box;
+}
+
+/* Chat history shares one rail with the top controls: 16px left inset for
+   row boxes and labels, and an 8px scrollbar gutter plus 8px right padding so
+   row boxes end at the same right edge as New Task and Search whether or not
+   the list is scrolling. */
+.neo-chat-list {
+  padding-left: 16px;
+  padding-right: 8px;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+  scrollbar-gutter: stable;
 }

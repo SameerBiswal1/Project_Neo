@@ -477,7 +477,7 @@ async function runActions(actions, {
     throw error;
   }
 
-  await startTaskTab(); // focus/create the task tab deliberately at run start
+  await startTaskTab(); // create the task tab in the background, staying on Neo
 
   // A user closing the task tab mid-run is a clean stop, not a failed action.
   // Combine it with the caller's stop flag so every check point honours both.
@@ -535,7 +535,7 @@ async function runActions(actions, {
     }
   }
 
-  // Focus stays on the task tab when the command finishes (do not switch back to Neo).
+  // Focus stays on the Neo tab; task tabs open in the background.
   return {
     ...state.lastInfo,
     steps,

@@ -21,9 +21,18 @@ const paths = {
   check: (
     <path d="m5 12 4 4L19 6" />
   ),
+
+  chevronDown: (
+    <path d="m6 9 6 6 6-6" />
+  ),
 }
 
 const MODE_LABELS = { chat: 'Chat', task: 'Agent', rules: 'Rules' }
+const MODE_OPTIONS = [
+  { value: 'chat', label: 'Chat' },
+  { value: 'task', label: 'Agent' },
+  { value: 'rules', label: 'Rules' },
+]
 
 const STATUS_STYLES = {
   completed: 'bg-success/15 text-success-ink',
@@ -228,24 +237,138 @@ export function WorkspaceHeader({
 }
 
 export function ModeSelector({ value, onChange, disabled }) {
+  const [open, setOpen] = useState(false)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const buttonRef = useRef(null)
+  const optionRefs = useRef([])
+  const selectedIndex = Math.max(
+    0,
+    MODE_OPTIONS.findIndex((option) => option.value === value)
+  )
+
+  useEffect(() => {
+    if (!open || disabled) return
+    optionRefs.current[activeIndex]?.focus()
+  }, [open, activeIndex, disabled])
+
+  function closeMenu(restoreFocus = false) {
+    setOpen(false)
+    if (restoreFocus) buttonRef.current?.focus()
+  }
+
+  function selectMode(nextValue) {
+    onChange(nextValue)
+    closeMenu(true)
+  }
+
   return (
-    <select
-      aria-label="Execution mode"
-      value={value}
-      disabled={disabled}
-      onChange={(event) => onChange(event.target.value)}
-      className="h-11 shrink-0 rounded-lg border border-line bg-card px-2 text-[14px] font-medium text-ink transition-colors hover:border-line-strong disabled:opacity-40 sm:h-9"
+    <div
+      className="relative shrink-0"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+      onKeyDown={(event) => {
+        if (!open) return
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          closeMenu(true)
+        } else if (event.key === 'ArrowDown') {
+          event.preventDefault()
+          setActiveIndex((index) => (index + 1) % MODE_OPTIONS.length)
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault()
+          setActiveIndex(
+            (index) => (index - 1 + MODE_OPTIONS.length) % MODE_OPTIONS.length
+          )
+        } else if (event.key === 'Home') {
+          event.preventDefault()
+          setActiveIndex(0)
+        } else if (event.key === 'End') {
+          event.preventDefault()
+          setActiveIndex(MODE_OPTIONS.length - 1)
+        } else if (event.key === 'Tab') {
+          setOpen(false)
+        }
+      }}
     >
-      <option value="chat">Chat</option>
-      <option value="task">Agent</option>
-      <option value="rules">Rules</option>
-    </select>
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-label="Execution mode"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => {
+          if (open) {
+            closeMenu()
+          } else {
+            setActiveIndex(selectedIndex)
+            setOpen(true)
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+          event.preventDefault()
+          setActiveIndex(selectedIndex)
+          setOpen(true)
+        }}
+        className="inline-flex h-11 shrink-0 items-center gap-1 rounded-lg bg-transparent px-2.5 text-[14px] font-medium text-ink outline-none transition-colors hover:bg-card focus-visible:bg-card disabled:opacity-40 sm:h-9"
+      >
+        <span>{MODE_LABELS[value] || value}</span>
+        <WorkspaceIcon
+          name="chevronDown"
+          size={14}
+        />
+      </button>
+
+      {open && !disabled && (
+        <>
+          <div
+            aria-hidden="true"
+            className="fixed inset-0 z-10"
+            onClick={() => closeMenu(true)}
+          />
+          <div
+            role="listbox"
+            aria-label="Execution mode"
+            className="absolute bottom-full left-0 z-20 mb-2 w-40 rounded-xl border border-line bg-card p-1.5 shadow-card"
+          >
+            {MODE_OPTIONS.map((option, index) => {
+              const selected = option.value === value
+              return (
+                <button
+                  key={option.value}
+                  ref={(node) => {
+                    optionRefs.current[index] = node
+                  }}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  tabIndex={-1}
+                  onClick={() => selectMode(option.value)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors ${
+                    selected
+                      ? 'bg-selected font-semibold text-selected-ink'
+                      : 'text-ink hover:bg-selected'
+                  }`}
+                >
+                  <span>{option.label}</span>
+                  {selected && <WorkspaceIcon name="check" size={15} />}
+                </button>
+              )
+            })}
+          </div>
+        </>
+      )}
+    </div>
   )
 }
 
+
 const THEME_OPTIONS = [
   { value: 'light', label: 'Light', hint: 'Washi paper' },
-  { value: 'dark', label: 'Dark', hint: 'Coming soon' },
+  { value: 'dark', label: 'Dark', hint: 'Moonlit indigo' },
   { value: 'system', label: 'System', hint: 'Follows your OS' },
 ]
 
@@ -277,6 +400,141 @@ function SettingSection({ title, description, children }) {
   )
 }
 
+export function ProviderSettings({
+  config,
+  draft,
+  onChange,
+  onSave,
+  onTest,
+  status,
+  testing,
+  models,
+  testSummary,
+  modelsListId = 'neo-provider-models',
+  compact = false,
+}) {
+  const isCurrent = draft.provider === config.provider
+  const meta = (config.providers || []).find((p) => p.id === draft.provider) || {}
+  const keyPlaceholder = isCurrent && meta.hasApiKey
+    ? meta.apiKeySource === 'env'
+      ? 'Using env var (type to override)'
+      : 'Saved (type to replace)'
+    : meta.requiresApiKey
+      ? 'Required for this provider'
+      : 'Optional for local servers'
+
+  const field = `mt-1 w-full rounded-lg border border-line-strong bg-canvas px-2.5 ${
+    compact ? 'py-1.5' : 'py-2'
+  } text-[13px] text-ink outline-none placeholder:text-muted focus:border-action`
+  const select = (
+    <select
+      aria-label="Provider"
+      value={draft.provider}
+      onChange={(event) => onChange({ ...draft, provider: event.target.value })}
+      className={
+        compact
+          ? `${field} h-9`
+          : 'h-9 w-48 rounded-lg border border-line-strong bg-canvas px-2 text-[13px] text-ink outline-none focus:border-action'
+      }
+    >
+      {(config.providers || []).map((p) => (
+        <option key={p.id} value={p.id}>{p.label}</option>
+      ))}
+    </select>
+  )
+
+  return (
+    <>
+      {compact ? (
+        <label className="block pb-2.5 text-[12.5px] text-muted">
+          Provider
+          {select}
+        </label>
+      ) : (
+        <SettingRow label="Provider" hint={meta.requiresApiKey ? 'Needs an API key.' : 'No key needed, or optional.'}>
+          {select}
+        </SettingRow>
+      )}
+
+      <div className={`border-t border-line ${compact ? 'pt-2.5' : 'py-3.5'}`}>
+        <label className="block text-[12.5px] text-muted">
+          Base URL
+          <input
+            value={draft.baseUrl}
+            onChange={(event) => onChange({ ...draft, baseUrl: event.target.value })}
+            spellCheck={false}
+            className={field}
+          />
+        </label>
+        <label className={`${compact ? 'mt-2' : 'mt-2.5'} block text-[12.5px] text-muted`}>
+          Model
+          <input
+            list={modelsListId}
+            value={draft.model}
+            onChange={(event) => onChange({ ...draft, model: event.target.value })}
+            spellCheck={false}
+            className={field}
+          />
+          {models.length > 0 && (
+            <datalist id={modelsListId}>
+              {models.map((m) => <option key={m} value={m} />)}
+            </datalist>
+          )}
+        </label>
+        <label className={`${compact ? 'mt-2' : 'mt-2.5'} block text-[12.5px] text-muted`}>
+          API key
+          <input
+            type="password"
+            value={draft.apiKey}
+            onChange={(event) => onChange({ ...draft, apiKey: event.target.value })}
+            placeholder={keyPlaceholder}
+            autoComplete="off"
+            spellCheck={false}
+            className={field}
+          />
+        </label>
+        <div className={`${compact ? 'mt-2.5' : 'mt-3'} flex flex-wrap items-center gap-2`}>
+          <button
+            type="button"
+            onClick={() => onSave()}
+            className="rounded-lg bg-action px-3.5 py-1.5 text-[12.5px] font-semibold text-on-accent hover:bg-action-hover"
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            onClick={() => onTest()}
+            disabled={testing}
+            className="rounded-lg border border-line-strong px-3.5 py-1.5 text-[12.5px] font-medium text-ink hover:bg-selected disabled:opacity-50"
+          >
+            {testing ? 'Testing…' : 'Test connection'}
+          </button>
+          {isCurrent && meta.hasApiKey && (
+            <button
+              type="button"
+              onClick={() => onSave({ clearApiKey: true })}
+              className="rounded-lg px-2 py-1.5 text-[12.5px] text-muted hover:text-danger"
+            >
+              Clear saved key
+            </button>
+          )}
+        </div>
+        {status && (
+          <p
+            role="status"
+            className={`mt-2 break-words text-[12px] leading-5 ${status.error ? 'text-danger' : 'text-muted'}`}
+          >
+            {status.text}
+          </p>
+        )}
+        {testSummary && !status && (
+          <p className="mt-2 break-words text-[12px] leading-5 text-muted">{testSummary}</p>
+        )}
+      </div>
+    </>
+  )
+}
+
 export function SettingsDialog({
   open,
   onClose,
@@ -288,6 +546,14 @@ export function SettingsDialog({
   executionMode,
   modelName,
   connected,
+  providerConfig,
+  providerDraft,
+  onProviderChange,
+  onProviderSave,
+  onProviderTest,
+  providerStatus,
+  providerTesting,
+  providerModels,
 }) {
   const dialogRef = useRef(null)
 
@@ -346,7 +612,6 @@ export function SettingsDialog({
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {THEME_OPTIONS.map((option) => {
                   const selected = theme === option.value
-                  const unavailable = option.value === 'dark'
                   return (
                     <label
                       key={option.value}
@@ -354,7 +619,7 @@ export function SettingsDialog({
                         selected
                           ? 'border-action bg-selected'
                           : 'border-line hover:border-line-strong'
-                      } ${unavailable && !selected ? 'opacity-60' : ''}`}
+                      }`}
                     >
                       <input
                         type="radio"
@@ -414,14 +679,6 @@ export function SettingsDialog({
           </SettingSection>
 
           <SettingSection title="Connection">
-            <SettingRow
-              label="Assistant model"
-              hint="Configured on the server in neo-ai-config.json."
-            >
-              <span className="max-w-[200px] truncate font-mono text-[12px] text-ink" title={modelName}>
-                {modelName || 'not set'}
-              </span>
-            </SettingRow>
             <SettingRow label="Neo server" hint="Status of the local server on port 3001.">
               <span className="inline-flex items-center gap-2 text-[12.5px] text-ink">
                 <span
@@ -431,6 +688,27 @@ export function SettingsDialog({
                 {connected ? 'Connected' : 'Offline'}
               </span>
             </SettingRow>
+          </SettingSection>
+
+          <SettingSection
+            title="Providers"
+            description="The model Neo talks to. Keys are stored on the local server, never in this browser."
+          >
+            {providerConfig && providerDraft ? (
+              <ProviderSettings
+                config={providerConfig}
+                draft={providerDraft}
+                onChange={onProviderChange}
+                onSave={onProviderSave}
+                onTest={onProviderTest}
+                status={providerStatus}
+                testing={providerTesting}
+                models={providerModels || []}
+                testSummary={modelName ? `Model in use: ${modelName}` : ''}
+              />
+            ) : (
+              <p className="py-3.5 text-[12.5px] text-muted">Loading provider settings…</p>
+            )}
           </SettingSection>
 
           <SettingSection title="Data">
@@ -661,7 +939,7 @@ export function TaskHistory({
                 <span>{formatDuration(task.durationMs)}</span>
               </div>
 
-              <h3 className="mt-2 break-words text-[14px] font-medium">{task.command}</h3>
+              <h3 className="mt-2 truncate text-[13.5px] leading-5 font-normal text-ink" title={task.command}>{task.command}</h3>
 
               {task.error && (
                 <p className="mt-1 break-words text-[12px] text-danger">{task.error}</p>
