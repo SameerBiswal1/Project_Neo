@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "conversations": {
+    "2d88d7d3-cca8-4c76-8f9e-8a29f47822a0": {
+      "conversationId": "2d88d7d3-cca8-4c76-8f9e-8a29f47822a0",
+      "previousUserMessages": [
+        "open youtube search lofi music and play a video",
+        "open youtube search avengers doomsday and play the avengers doomsday trailer",
+        "open youtube and search payal gaming and play any video of her",
+        "open youtube search funny cat videos",
+        "play guitar lessons on youtube",
+        "close all tabs"
+      ],
+      "previousAssistantResponses": [
+        "Now playing: 1 A.M Study Session 📚 [lofi hip hop]",
+        "Now playing: Avengers: Doomsday | Final Trailer | In Theaters December 18",
+        "Now playing: Our Dream House Tour 🥹❤️ | Payal Gaming",
+        "Search results for \"funny cat videos\" are on YouTube.",
+        "Now playing: Guitar Lesson 1 - Absolute Beginner? Start Here! [Free 10 Day Starter Course]",
+        "All tabs have been closed."
+      ],
+      "currentTaskObjective": "close all tabs",
+      "lastExecutedAction": {
+        "type": "closeTab",
+        "index": 2
+      },
+      "lastBrowserUrl": "https://www.youtube.com/watch?v=BBz-Jyr23M4",
+      "lastBrowserTitle": "Guitar Lesson 1 - Absolute Beginner? Start Here! [Free 10 Day Starter Course] - YouTube",
+      "previousBrowserUrl": "https://www.youtube.com/results?search_query=funny+cat+videos",
+      "lastSearch": {
+        "query": "guitar lessons",
+        "site": "youtube",
+        "url": "https://www.youtube.com/watch?v=BBz-Jyr23M4",
+        "count": 3,
+        "at": 1798260702612
+      },
+      "previousSearchResults": [
+        {
+          "index": 1,
+          "title": "Guitar Lesson 1 - Absolute Beginner? Start Here! [Free 10 Day Starter Course]",
+          "url": "https://www.youtube.com/watch?v=BBz-Jyr23M4&pp=ygUOZ3VpdGFyIGxlc3NvbnM%3D",
+          "snippet": "Channel: Andy Guitar Andy Guitar"
+        },
+        {
+          "index": 2,
+          "title": "LEARN GUITAR IN 7 DAYS (or less)",
+          "url": "https://www.youtube.com/watch?v=jq0ZAc97cAY&pp=ygUOZ3VpdGFyIGxlc3NvbnM%3D",
+          "snippet": "Channel: Redlight Blue Redlight Blue"
+        },
+        {
+          "index": 3,
+          "title": "Guitar Lesson 3 - 'Three Little Birds' Guitar Tutorial [10 Day Guitar Starter Course]",
+          "url": "https://www.youtube.com/watch?v=SV2ehlxGEFw&pp=ygUOZ3VpdGFyIGxlc3NvbnM%3D",
+          "snippet": "Channel: Andy Guitar Andy Guitar"
+        }
+      ],
+      "importantEntities": {
+        "activeSite": "youtube",
+        "topic": "guitar lessons"
+      },
+      "pendingInstructions": "",
+      "clarificationQuestion": "",
+      "clarificationAnswered": false,
+      "pending": null,
+      "taskCompletionStatus": "completed",
+      "contextSummary": "Current objective: close all tabs (completed)\nBrowser page: Guitar Lesson 1 - Absolute Beginner? Start Here! [Free 10 Day Starter Course] - YouTube (https://www.youtube.com/watch?v=BBz-Jyr23M4)\nPrevious website: https://www.youtube.com/results?search_query=funny+cat+videos\nLast action: {\"type\":\"closeTab\",\"index\":2}\nEntities: activeSite=youtube, topic=guitar lessons\nLast search: \"guitar lessons\" on youtube (3 results captured)\nRecent search results (3): [1] Guitar Lesson 1 - Absolute Beginner? Start Here! [Free 10 Day Starter Course] | [2] LEARN GUITAR IN 7 DAYS (or less) | [3] Guitar Lesson 3 - 'Three Little Birds' Guitar Tutorial [10 Day Guitar Starter Course]",
+      "updatedAt": 1798260718384
+    }
+  }
+}
