@@ -10,7 +10,7 @@ const { runCommand, openApp, closeBrowser, StopError } = require('./automation')
 const { runAgentCommand } = require('./agentEngine');
 const { runChatMessage, splitCommandLines } = require('./chatEngine');
 const { describeAIAction } = require('./aiPlan');
-const { takeScreenshot, isTaskTabClosed, startPreview, stopPreview, isPreviewActive } = require('./controller');
+const { takeScreenshot, isTaskTabClosed, startPreview, stopPreview, isPreviewActive, openNewTaskTab, getPreviewTabs, setPreviewTab, takePreviewScreenshot } = require('./controller');
 const taskManager = require('./taskManager');
 const ai = require('./ai');
 
@@ -172,18 +172,24 @@ app.post('/api/run', async (req, res) => {
     const commandLines = splitCommandLines(command);
     if (commandLines) {
       // Several pasted commands: run each line as its own task, in order,
-      // sharing one timeline/steps list. Stops at the first failure and
-      // says which tasks were not run.
+      // sharing one timeline/steps list. Each line after the first gets a
+      // fresh task tab so earlier results stay open instead of being
+      // navigated away. A failed line is reported and the remaining lines
+      // still run (pasted test blocks must not die at line 1).
       const aggSteps = [];
       const aggPlan = [];
       const aggLinks = [];
       const answers = [];
       let last = null;
       let allCompleted = true;
-      let failedAt = null;
+      const failedLines = [];
       let runningHistory = [...history];
       for (let i = 0; i < commandLines.length; i += 1) {
         if (shouldStop()) throw new StopError();
+        if (i > 0) {
+          // Fresh tab per task: leaves the previous task's page untouched.
+          try { await openNewTaskTab(); } catch { /* browser starts inside the line run */ }
+        }
         const offset = aggSteps.length;
         const stepHooks = {
           onStep: (label, index) => {
@@ -223,12 +229,11 @@ app.post('/api/run', async (req, res) => {
         last = lineResult;
         if (lineResult.completed === false) {
           allCompleted = false;
-          failedAt = { index: i, line: commandLines[i], remaining: commandLines.length - i - 1 };
-          break;
+          failedLines.push(i + 1);
         }
       }
-      const failedNote = failedAt
-        ? `\nStopped at task ${failedAt.index + 1} ("${failedAt.line}"); ${failedAt.remaining} task(s) were not run.`
+      const failedNote = failedLines.length
+        ? `\nTask(s) ${failedLines.join(', ')} did not complete.`
         : '';
       result = {
         ...(last || {}),
@@ -346,10 +351,33 @@ app.get('/api/tasks', (req, res) => {
 // Snapshot fallback (kept for clients that don't use the live socket stream).
 app.get('/api/preview', async (req, res) => {
   try {
+    if (req.query.tab !== undefined) {
+      const shot = await takePreviewScreenshot(req.query.tab);
+      return res.json({ ok: true, data: shot.data, pageUrl: shot.url, title: shot.title, index: shot.index, at: Date.now() });
+    }
     const file = await takeScreenshot();
     res.json({ ok: true, url: `/screenshots/${file}`, at: Date.now() });
   } catch (error) {
     res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
+// Live-panel tab switcher: list open task tabs and choose which one the
+// preview mirrors (preview-only; automation keeps its own target tab).
+app.get('/api/preview/tabs', async (req, res) => {
+  try {
+    res.json({ ok: true, tabs: await getPreviewTabs() });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message, tabs: [] });
+  }
+});
+
+app.post('/api/preview/tab', async (req, res) => {
+  try {
+    const tabs = await setPreviewTab(req.body || {});
+    res.json({ ok: true, tabs });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message, tabs: [] });
   }
 });
 

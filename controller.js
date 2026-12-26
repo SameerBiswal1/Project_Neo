@@ -455,6 +455,20 @@ async function startTaskTab() {
   return ensureTaskPage({ startNew: true });
 }
 
+// Open a brand-new task tab and make it the active task page, leaving any
+// previous task tab(s) open in their finished state. Used by multi-command
+// runs so each pasted task gets its own tab instead of navigating away the
+// previous task's result. Returns null when no browser session exists yet.
+async function openNewTaskTab() {
+  if (!session) return null;
+  resolveAppPage();
+  const page = await openBackgroundPage(session.context, session.appPage);
+  session.page = page;
+  session.taskTabClosedByUser = false;
+  watchTaskPage(page);
+  return page;
+}
+
 // True when the user closed the task tab by hand and no new run has started.
 // The engine polls this alongside shouldStop() so a mid-run tab close becomes a
 // clean stop instead of an error surfaced from a failed action.
@@ -787,6 +801,80 @@ async function pressKey(key) {
   }
 }
 
+// Calculator widget (calculator.net home page): its display is not an
+// editable field, so typing into it does nothing. Click the actual calc
+// buttons for each token, press equals, and read back the display value.
+const CALC_LABELS = { '*': ['×', '*'], '/': ['/', '÷'], '-': ['–', '-', '−'], '+': ['+'], '=': ['='], '.': ['.'], '%': ['%'], '(': ['('], ')': [')'] };
+
+function calcOnclickSelector(token) {
+  if (/^\d$/.test(token)) return `span[onclick="r(${token})"]`;
+  const arg = token === '%' ? 'pc' : token;
+  return `span[onclick="r('${arg}')"]`;
+}
+
+async function clickCalcButton(page, token) {
+  const labels = CALC_LABELS[token] || [token];
+  const candidates = [page.locator(calcOnclickSelector(token))];
+  for (const label of labels) {
+    const esc = label.replace(/["\\]/g, '\\$&');
+    candidates.push(
+      page.locator('span').filter({ hasText: new RegExp(`^\\s*${escapeRegExp(label)}\\s*$`) }),
+      page.locator(`input[type="button"][value="${esc}"], input[type="submit"][value="${esc}"]`),
+      page.locator(`button[value="${esc}"], button[aria-label="${esc}"]`),
+      page.getByRole('button', { name: new RegExp(`^${escapeRegExp(label)}$`) }),
+    );
+  }
+  for (const locator of candidates) {
+    const found = await firstVisible(locator, 6);
+    if (!found) continue;
+    await found.click({ timeout: 4000 });
+    await page.waitForTimeout(200);
+    return;
+  }
+  throw new Error(`Could not find the calculator button "${token}".`);
+}
+
+async function calculateOnPage(expression) {
+  const page = await ensureTaskPage();
+  const tokens = String(expression || '').match(/\d+\.?\d*|\.\d+|[+\-*/%()]/g) || [];
+  if (!tokens.length) throw new Error('No calculator expression was provided.');
+  // Clear any previous result so consecutive calculations don't append.
+  for (const clearLabel of ['C', 'CE']) {
+    try { await clickCalcButton(page, clearLabel); break; } catch { /* try next clear label */ }
+  }
+  for (const token of tokens) {
+    if (/^\d/.test(token) || token.startsWith('.')) {
+      for (const ch of token) {
+        // eslint-disable-next-line no-await-in-loop
+        await clickCalcButton(page, ch);
+      }
+    } else {
+      // eslint-disable-next-line no-await-in-loop
+      await clickCalcButton(page, token);
+    }
+  }
+  await clickCalcButton(page, '=');
+  await page.waitForTimeout(700);
+  const display = await page.evaluate(() => {
+    const out = document.querySelector('#sciOutPut');
+    if (out) {
+      const lines = (out.innerText || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      const numeric = [...lines].reverse().find((v) => /^-?[\d,]*\.?\d+$/.test(v.replace(/,/g, '')));
+      if (numeric) return numeric;
+      if (lines.length) return lines[lines.length - 1];
+    }
+    const byId = document.querySelector('#calci, input[name="calci"], input[id*="calc" i]');
+    if (byId && 'value' in byId && String(byId.value).trim()) return String(byId.value).trim();
+    const readOnly = [...document.querySelectorAll('input[readonly], input[readOnly]')]
+      .map((el) => String(el.value || '').trim()).find((v) => v && /^-?[\d,]*\.?\d+$/.test(v.replace(/,/g, '')));
+    if (readOnly) return readOnly;
+    const labelled = [...document.querySelectorAll('[class*="calc" i]')]
+      .map((el) => (el.value || el.textContent || '').trim()).find((v) => v && /^-?[\d,]*\.?\d+$/.test(v.replace(/,/g, '')));
+    return labelled || '';
+  }).catch(() => '');
+  return display;
+}
+
 // Scroll: down / up / top / bottom.
 async function scrollPage(direction = 'down') {
   const page = await ensureTaskPage();
@@ -1050,7 +1138,7 @@ async function openResultByTitleKeywords(keywords) {
     }
     await page.waitForTimeout(700);
   }
-  throw new Error(`Could not find a search result containing "${wanted.join(' ')}" on ${page.url()}.`);
+  throw new Error(`Could not find a search result containing "${wanted.join(' ')}" on ${String(page.url()).split('?')[0]}.`);
 }
 
 // Screenshot: capture the current page into screenshots/.
@@ -1317,6 +1405,94 @@ async function getPageSnapshot(maxElements = 40) {
 // tab is active. Frames arrive as { data(base64 JPEG), url, ts }.
 let screencast = null; // { page, cdp, onFrame, rebind }
 
+// The tab the live preview mirrors. Independent from the automation target
+// (session.page): the user can preview any open task tab without hijacking
+// the running task. Null means "follow the automation tab".
+let previewSelectedPage = null;
+const previewReloadAt = new WeakMap();
+
+function previewTargetPage() {
+  if (!session) return null;
+  try { resolveAppPage(); } catch { /* ignore */ }
+  const pages = session.context.pages();
+  if (previewSelectedPage && !previewSelectedPage.isClosed() && pages.includes(previewSelectedPage) && !isAppPage(previewSelectedPage)) {
+    return previewSelectedPage;
+  }
+  previewSelectedPage = null;
+  const page = session.page;
+  return page && !page.isClosed() && !isAppPage(page) ? page : null;
+}
+
+function taskTabPages() {
+  if (!session) return [];
+  try { resolveAppPage(); } catch { /* ignore */ }
+  return session.context.pages().filter((p) => !p.isClosed() && p !== session.appPage && !isAppPage(p));
+}
+
+async function getPreviewTabs() {
+  const pages = taskTabPages();
+  const previewPage = previewTargetPage();
+  return Promise.all(pages.map(async (p, i) => ({
+    index: i + 1,
+    title: ((await p.title().catch(() => '')) || p.url()).slice(0, 80),
+    url: p.url(),
+    isTaskPage: p === session.page,
+    isPreview: p === previewPage,
+  })));
+}
+
+// Select which tab the live preview mirrors: {index} 1-based among task
+// tabs, {delta} to cycle, or {follow:true} to mirror the automation tab again.
+async function setPreviewTab(body = {}) {
+  const pages = taskTabPages();
+  if (!pages.length) throw new Error('No browser tabs are open yet. Run a task first.');
+  if (body.follow) {
+    previewSelectedPage = null;
+  } else if (Number(body.delta)) {
+    const current = previewTargetPage();
+    const at = Math.max(0, pages.indexOf(current));
+    previewSelectedPage = pages[(at + Number(body.delta) + pages.length) % pages.length];
+  } else {
+    const target = pages[Number(body.index) - 1];
+    if (!target) throw new Error(`There is no preview tab #${body.index} (${pages.length} open).`);
+    previewSelectedPage = target;
+  }
+  await rebindScreencastNow().catch(() => {});
+  return getPreviewTabs();
+}
+
+// Screenshot one specific tab for the live panel. Screencast frames can stop
+// flowing for background tabs (headed Chrome throttles them), but a CDP
+// screenshot works on any tab — this is the reliable fallback per tab.
+async function takePreviewScreenshot(index) {
+  const pages = taskTabPages();
+  let page = index ? pages[Number(index) - 1] || null : null;
+  if (!page) page = previewTargetPage();
+  if (!page || page.isClosed()) throw new Error('No browser tab to preview yet.');
+  await page.waitForLoadState('load', { timeout: 5000 }).catch(() => {});
+  // A background YouTube tab left idle often lands on its "Something went
+  // wrong" player error. Reload it once (throttled, and never the tab the
+  // running task is using) so the preview shows the recovered video.
+  try {
+    const text = await page.evaluate(() => document.body?.innerText || '').catch(() => '');
+    if (page !== session.page && /something went wrong/i.test(text) && /youtube\.(com|be)\//i.test(page.url())) {
+      const now = Date.now();
+      if (now - (previewReloadAt.get(page) || 0) > 60000) {
+        previewReloadAt.set(page, now);
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+        await page.waitForTimeout(1500);
+      }
+    }
+  } catch { /* screenshot below still captures whatever state the page is in */ }
+  const buffer = await page.screenshot({ type: 'jpeg', quality: 55 });
+  return {
+    data: buffer.toString('base64'),
+    url: page.url(),
+    title: await page.title().catch(() => ''),
+    index: pages.indexOf(page) + 1,
+  };
+}
+
 async function bindScreencastTo(page, onFrame, quality = 55) {
   if (!page || page.isClosed()) return null;
   const context = page.context();
@@ -1344,7 +1520,7 @@ async function startPreview(onFrame, { quality = 55 } = {}) {
   if (!session) return false;
   try { resolveAppPage(); } catch { /* ignore */ }
   // Only stream an existing task tab — do not spawn one just for preview.
-  const page = session.page;
+  const page = previewTargetPage();
   if (!page || page.isClosed() || isAppPage(page)) return false; // never stream the chat UI
 
   // Reuse an existing stream if it is already bound to this same page.
@@ -1363,15 +1539,9 @@ async function startPreview(onFrame, { quality = 55 } = {}) {
       try {
         if (screencast !== generation) return; // stopped/replaced meanwhile
         resolveAppPage();
-        const active = session?.page;
+        const active = previewTargetPage();
         if (active && !active.isClosed() && screencast && screencast.page !== active && !isAppPage(active)) {
-          const onFrameRef = screencast.onFrame;
-          const next = await bindScreencastTo(active, onFrameRef, screencast.quality);
-          if (!next || screencast !== generation) { if (next) next.cdp?.detach().catch(() => {}); return; }
-          const timer = screencast.rebind;
-          screencast.cdp?.send('Page.stopScreencast').catch(() => {});
-          screencast = next;
-          screencast.rebind = timer;
+          await rebindScreencastNow();
         }
       } catch { /* keep the current stream alive */ }
     }, 1500);
@@ -1381,6 +1551,25 @@ async function startPreview(onFrame, { quality = 55 } = {}) {
     screencast = null;
     return false;
   }
+}
+
+// Rebind the live screencast to the currently selected preview tab now
+// (used on tab selection instead of waiting for the 1.5s rebind interval).
+async function rebindScreencastNow() {
+  if (!screencast || screencast.page?.isClosed()) return;
+  const generation = screencast;
+  const active = previewTargetPage();
+  if (!active || active.isClosed() || screencast.page === active || isAppPage(active)) return;
+  const onFrameRef = screencast.onFrame;
+  const next = await bindScreencastTo(active, onFrameRef, screencast.quality).catch(() => null);
+  if (!next || screencast !== generation) {
+    if (next) next.cdp?.detach().catch(() => {});
+    return;
+  }
+  const timer = screencast.rebind;
+  screencast.cdp?.send('Page.stopScreencast').catch(() => {});
+  screencast = next;
+  screencast.rebind = timer;
 }
 
 async function stopPreview() {
@@ -1406,6 +1595,7 @@ module.exports = {
   getSession,
   ensureTaskPage,
   startTaskTab,
+  openNewTaskTab,
   isTaskTabClosed,
   closeTaskTab,
   getPageInfo,
@@ -1419,6 +1609,7 @@ module.exports = {
   normalizeTargetLabel,
   samePageUrl,
   enterText,
+  calculateOnPage,
   pressKey,
   scrollPage,
   searchWeb,
@@ -1442,6 +1633,9 @@ module.exports = {
   startPreview,
   stopPreview,
   isPreviewActive,
+  getPreviewTabs,
+  setPreviewTab,
+  takePreviewScreenshot,
   // shared
   resolveUrl,
   SCREENSHOTS_DIR,

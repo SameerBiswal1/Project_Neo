@@ -152,6 +152,12 @@ const ICONS = {
       <path d="m12 19-7-7 7-7" />
     </>
   ),
+  arrowRight: (
+    <>
+      <path d="M5 12h14" />
+      <path d="m12 5 7 7-7 7" />
+    </>
+  ),
 }
 
 function Icon({ name, className = 'h-4 w-4', filled = false }) {
@@ -662,6 +668,9 @@ export default function App() {
   const socketRef = useRef(null)
   const previewIntentRef = useRef(false)
   const previewSeenRef = useRef(false)
+  const previewFrameAtRef = useRef(0)
+  const previewShotSeqRef = useRef(0)
+  const previewSelectedUrlRef = useRef('')
   const previewBrowsingRef = useRef(false)
   const activeRunRef = useRef(null)
   const socketOkRef = useRef(false)
@@ -854,7 +863,12 @@ export default function App() {
     // Live browser preview frames (CDP screencast of the task tab).
     socket.on('neo:frame', (frame) => {
       if (!frame?.data || !previewIntentRef.current) return
+      // Ignore frames from a tab other than the selected preview tab: after
+      // switching tabs, the old tab's screencast can keep emitting frames
+      // for a moment and would overwrite the newly selected tab's preview.
+      if (previewSelectedUrlRef.current && frame.url && frame.url !== previewSelectedUrlRef.current) return
       previewSeenRef.current = true
+      previewFrameAtRef.current = Date.now()
       setPreviewFrame(`data:image/jpeg;base64,${frame.data}`)
       setPreviewPageUrl(frame.url || '')
       setPreviewLive(true)
@@ -1372,6 +1386,7 @@ export default function App() {
   const [panelOpen, setPanelOpen] = useState(
     () => window.matchMedia('(min-width: 1280px)').matches
   )
+  const [previewTabs, setPreviewTabs] = useState([])
 
   // Must stay below the socket effect, which creates socketRef.current.
   useEffect(() => {
@@ -1442,6 +1457,78 @@ export default function App() {
     setPreviewPageUrl('')
     setPreviewError('')
   }, [panelOpen, browsing, runChatId, activeChatId, hasBrowserPage])
+
+  // Tab switcher for the live panel: refresh the open task tabs while the
+  // panel is open, and let the user choose which tab the preview mirrors.
+  useEffect(() => {
+    if (!panelOpen) return undefined
+    let cancelled = false
+    const load = () => {
+      fetch('/api/preview/tabs')
+        .then((res) => res.json())
+        .then((data) => {
+          if (cancelled || !Array.isArray(data.tabs)) return
+          setPreviewTabs(data.tabs)
+          const selectedAtPoll = data.tabs.find((tab) => tab.isPreview)
+          previewSelectedUrlRef.current = selectedAtPoll?.url || ''
+          // Screenshot fallback for the selected tab: screencast frames can
+          // stall on background tabs, leaving a stale frame from another tab.
+          const selected = data.tabs.find((tab) => tab.isPreview)
+          if (selected && Date.now() - previewFrameAtRef.current > 4000) {
+            const seqAtStart = previewShotSeqRef.current
+            fetch(`/api/preview?tab=${selected.index}`)
+              .then((res) => res.json())
+              .then((shot) => {
+                if (cancelled || !shot?.data || previewShotSeqRef.current !== seqAtStart) return
+                setPreviewFrame(`data:image/jpeg;base64,${shot.data}`)
+                setPreviewPageUrl(shot.pageUrl || '')
+                setPreviewError('')
+              })
+              .catch(() => {})
+          }
+        })
+        .catch(() => {})
+    }
+    load()
+    const timer = setInterval(load, 3000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [panelOpen])
+
+  async function selectPreviewTab(body) {
+    // Force the screenshot fallback for the newly selected tab right away
+    // instead of showing the previous tab's last screencast frame.
+    previewFrameAtRef.current = 0
+    const seq = ++previewShotSeqRef.current
+    try {
+      const res = await fetch('/api/preview/tab', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const data = await res.json()
+      if (Array.isArray(data.tabs)) setPreviewTabs(data.tabs)
+      const chosen = Array.isArray(data.tabs) ? data.tabs.find((tab) => tab.isPreview) : null
+      if (chosen) {
+        previewSelectedUrlRef.current = chosen.url || ''
+        // Clear the old tab's frame now; show the new tab's screenshot as
+        // soon as it arrives instead of leaving a mismatched stale frame.
+        setPreviewFrame('')
+        setPreviewPageUrl('')
+        const shotRes = await fetch(`/api/preview?tab=${chosen.index}`)
+        const shot = await shotRes.json()
+        if (shot?.data && previewShotSeqRef.current === seq) {
+          setPreviewFrame(`data:image/jpeg;base64,${shot.data}`)
+          setPreviewPageUrl(shot.pageUrl || '')
+          setPreviewError('')
+        }
+      }
+    } catch {
+      // Preview tab switching is best-effort; the stream itself keeps working.
+    }
+  }
 
   const query = chatQuery.trim().toLowerCase()
   const visibleChats = orderedChats.filter((chat) =>
@@ -2042,6 +2129,62 @@ export default function App() {
                 <Icon name="x" className="h-5 w-5" />
               </button>
             </div>
+
+            {previewTabs.length > 0 && (
+              <div className="flex items-center gap-1.5 border-b border-line px-3 py-2">
+                <button
+                  type="button"
+                  disabled={previewTabs.length < 2}
+                  onClick={() => selectPreviewTab({ delta: -1 })}
+                  aria-label="Previous preview tab"
+                  title="Previous tab"
+                  className="shrink-0 rounded-md p-1.5 text-muted transition hover:bg-selected hover:text-ink disabled:opacity-40"
+                >
+                  <Icon name="arrowLeft" className="h-4 w-4" />
+                </button>
+                <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+                  {previewTabs.map((tab) => (
+                    <button
+                      key={tab.index}
+                      type="button"
+                      onClick={() => selectPreviewTab({ index: tab.index })}
+                      aria-pressed={tab.isPreview}
+                      title={tab.title || tab.url}
+                      className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                        tab.isPreview
+                          ? 'border-line-strong bg-action text-on-accent'
+                          : 'border-line bg-card text-muted hover:bg-selected hover:text-ink'
+                      }`}
+                    >
+                      <span className="max-w-[120px] truncate">{tab.title || tab.url}</span>
+                      {tab.isTaskPage && (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-label="Current task tab" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={previewTabs.length < 2}
+                  onClick={() => selectPreviewTab({ delta: 1 })}
+                  aria-label="Next preview tab"
+                  title="Next tab"
+                  className="shrink-0 rounded-md p-1.5 text-muted transition hover:bg-selected hover:text-ink disabled:opacity-40"
+                >
+                  <Icon name="arrowRight" className="h-4 w-4" />
+                </button>
+                {previewTabs.some((tab) => tab.isPreview && !tab.isTaskPage) && (
+                  <button
+                    type="button"
+                    onClick={() => selectPreviewTab({ follow: true })}
+                    title="Mirror the tab the running task is using"
+                    className="shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold text-muted transition hover:bg-selected hover:text-ink"
+                  >
+                    Follow task
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
               <div className="overflow-hidden rounded-xl border border-line-strong bg-card shadow-card">

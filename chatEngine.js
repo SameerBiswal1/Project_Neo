@@ -26,6 +26,7 @@ const {
   getPageSnapshot,
   listTabs,
   clickChatByName,
+  calculateOnPage,
   clickWhatsAppCallButton,
   verifyWhatsAppCallStarted,
   openResultByTitleKeywords,
@@ -45,7 +46,7 @@ const OBSERVATION_ELEMENTS = 40;
 // Every in-page verb matters, not just navigation: "scroll down", "click the
 // button" and "type this in the box" were all invisible to this check, so a
 // prose "done" was accepted as the answer and nothing ran.
-const ACTION_INTENT = /\b(open|go to|goto|visit|load|launch|browse to|navigate to|show me|take me to|pull up|scroll|click|press|tap|type|fill|enter|submit|select|choose|check|uncheck|search|find|download|close(?!\s+the\s+chat)|reload|refresh|zoom|drag|scroll)\b/i;
+const ACTION_INTENT = /\b(open|go to|goto|visit|load|launch|browse to|navigate to|show me|take me to|pull up|scroll|click|press|tap|type|fill|enter|submit|select|choose|check|uncheck|search|find|download|play|watch|close(?!\s+the\s+chat)|reload|refresh|zoom|drag|scroll)\b/i;
 const CONVERSATIONAL = /\b(how|why|what|who|when|where|explain|summar|describe|tell me about|difference|meaning|opinion|think|remember)\b/i;
 // A follow-up that means "repeat the previous action". It has no action verb of
 // its own, so it needs an explicit entry or the guard never engages.
@@ -77,6 +78,36 @@ function actionSignature(action) {
 
 function usableObservation(obs) {
   return Boolean(obs && obs.url && obs.url !== 'about:blank' && Array.isArray(obs.elements) && obs.elements.length > 0);
+}
+
+// A usable search query is a short topic phrase. Long sentences, quoted
+// fragments, and echoes of previous assistant answers ("results for ... are
+// on YouTube. 5. I could not complete ...") are not queries — deterministic
+// parsers must reject them and let the model interpret the request instead
+// of searching YouTube for a paragraph.
+function isCleanQuery(query) {
+  const q = String(query || '').trim();
+  if (!q || q.length > 120 || q.split(/\s+/).length > 16) return false;
+  if (/["\u201c\u201d]/.test(q)) return false;
+  if (/\bI could not\b/i.test(q) || /\bdoes not match the search\b/i.test(q)) return false;
+  if (/^\d+[.)]\s/.test(q)) return false;
+  return true;
+}
+
+// True when a played video's title actually matches the requested topic:
+// at least half of the query's content words (singular-stemmed) appear in
+// it. Stops nonsense queries ("quantum basket weaving underwater") from
+// counting a loosely-related first result ("Underwater | Official Trailer")
+// as success, while real matches ("guitar lessons" -> "Guitar Lesson 1")
+// pass. Queries with no content words always pass.
+function titleMatchesTopic(query, title) {
+  const stop = new Set(['play', 'watch', 'search', 'video', 'videos', 'trailer', 'open', 'find', 'with', 'from', 'that', 'this', 'about', 'youtube']);
+  const stem = (w) => w.replace(/s$/, '');
+  const words = [...new Set(String(query || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !stop.has(w)))];
+  if (!words.length) return true;
+  const titleStems = new Set(String(title || '').toLowerCase().split(/[^a-z0-9]+/).map(stem));
+  const hits = words.filter((w) => titleStems.has(stem(w))).length;
+  return hits >= Math.max(1, Math.ceil(words.length / 2));
 }
 
 function cleanWhatsAppContact(value) {
@@ -174,6 +205,7 @@ function parseYouTubeTrailerPlay(message) {
   if (!base || (/\btrailer\b/i.test(base) && base.toLowerCase() === 'trailer')) return null;
   if (isChoiceDelegationQuery(base)) return null;
   const query = /\btrailer\b/i.test(base) ? base : `${base} trailer`;
+  if (!isCleanQuery(query)) return null;
   return { query };
 }
 
@@ -233,13 +265,13 @@ function parseFastCommand(message) {
     if (search) {
       const rest = search[1].trim();
       const query = cutFastClause(rest).replace(/\s+on\s+youtube\.?$/i, '').trim();
-      if (!query || isChoiceDelegationQuery(query)) return null;
+      if (!query || isChoiceDelegationQuery(query) || !isCleanQuery(query)) return null;
       return { kind: 'youtubeSearch', query, play: /\b(?:^|\s)(?:and\s+then|then|and)?\s*(?:play|watch|open)\b/i.test(rest) };
     }
     const play = /\b(?:play|watch)\s+(.+)$/i.exec(text);
     if (play) {
       const query = cutFastClause(play[1]).replace(/^(?:the\s+)/i, '').replace(/\s+on\s+youtube\.?$/i, '').trim();
-      if (query && !isChoiceDelegationQuery(query)) return { kind: 'youtubeSearch', query, play: true };
+      if (query && !isChoiceDelegationQuery(query) && isCleanQuery(query)) return { kind: 'youtubeSearch', query, play: true };
     }
     // "open youtube" with nothing else falls through to simple open below.
   }
@@ -259,7 +291,7 @@ function parseFastCommand(message) {
     const site = FAST_SEARCH_SITES.find((s) => new RegExp(`\\b${s}\\b`, 'i').test(text) && s !== 'youtube');
     if (site) {
       const query = cutFastClause(searchAny[1]).replace(new RegExp(`\\s+on\\s+${site}\\.?$`, 'i'), '').trim();
-      if (query && !isChoiceDelegationQuery(query)) return { kind: 'siteSearch', site, query };
+      if (query && !isChoiceDelegationQuery(query) && isCleanQuery(query)) return { kind: 'siteSearch', site, query };
     }
     return null;
   }
@@ -327,6 +359,84 @@ function parseWhatsAppCall(message) {
 
 function claimsActionWithoutDoing(text) {
   return ACTION_CLAIM.test(String(text || ''));
+}
+
+// Safe arithmetic evaluator (no eval): + - * / % with parentheses.
+function evalCalcExpression(expr) {
+  const tokens = String(expr || '').match(/\d+\.?\d*|\.\d+|[+\-*/%()]/g) || [];
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const next = () => tokens[pos++];
+  function parseExpr() {
+    let value = parseTerm();
+    while (peek() === '+' || peek() === '-') {
+      const op = next();
+      const rhs = parseTerm();
+      value = op === '+' ? value + rhs : value - rhs;
+    }
+    return value;
+  }
+  function parseTerm() {
+    let value = parseFactor();
+    while (peek() === '*' || peek() === '/' || peek() === '%') {
+      const op = next();
+      const rhs = parseFactor();
+      if (op !== '*' && rhs === 0) throw new Error('division by zero');
+      value = op === '*' ? value * rhs : op === '/' ? value / rhs : value % rhs;
+    }
+    return value;
+  }
+  function parseFactor() {
+    const tok = next();
+    if (tok === '-') return -parseFactor();
+    if (tok === '+') return parseFactor();
+    if (tok === '(') {
+      const value = parseExpr();
+      if (next() !== ')') throw new Error('unbalanced parentheses');
+      return value;
+    }
+    const num = Number(tok);
+    if (tok === undefined || Number.isNaN(num)) throw new Error('expected a number');
+    return num;
+  }
+  const value = parseExpr();
+  if (pos !== tokens.length) throw new Error('unexpected trailing input');
+  return Math.round(value * 1e10) / 1e10;
+}
+
+function formatCalcValue(value) {
+  return String(parseFloat(Number(value).toFixed(10)));
+}
+
+// "open calculator.net and calculate 2+2", "calculate 45 minus 9":
+// extract the arithmetic expression and its expected value locally, so the
+// browser path only has to press the calculator buttons and verify.
+function parseCalculatorRequest(message) {
+  const text = String(message || '').trim().replace(/\s+/g, ' ');
+  if (!text || !/\bcalculat/i.test(text)) return null;
+  const t = text
+    .replace(/\bmultiplied\s+by\b/gi, '*')
+    .replace(/\bdivided\s+by\b/gi, '/')
+    .replace(/\bminus\b/gi, '-')
+    .replace(/\bplus\b/gi, '+')
+    .replace(/\btimes\b/gi, '*')
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/');
+  const start = t.search(/\d/);
+  if (start < 0) return null;
+  const match = /^[\d\s.+\-*/%()x]+/.exec(t.slice(start));
+  if (!match) return null;
+  let expr = match[0].trim().replace(/(\d)\s*x\s*(?=\d)/g, '$1*').replace(/\s+/g, '');
+  expr = expr.replace(/[+\-*/%]+$/, '');
+  if (!expr || !/\d/.test(expr) || !/[+\-*/%]/.test(expr)) return null;
+  let value;
+  try {
+    value = evalCalcExpression(expr);
+  } catch {
+    return null;
+  }
+  const displayExpr = expr.replace(/([+\-*/%()])/g, ' $1 ').replace(/\s+/g, ' ').trim();
+  return { expression: expr, display: displayExpr, value };
 }
 
 // Assistant message echoing a decision. Ollama validates tool responses
@@ -784,6 +894,92 @@ async function runChatMessage(message, {
     }
   }
 
+  // Direct path for calculator requests: the site's display is not a
+  // typeable field, so click the actual calculator buttons for the
+  // expression, read the display back, and verify it against the locally
+  // computed expected value before claiming the answer.
+  const calcReq = parseCalculatorRequest(message);
+  if (calcReq && !shouldStop()) {
+    const runCalcStep = async (rawAction, fn) => {
+      if (stopNow()) throw new StopError();
+      await isPaused();
+      if (stopNow()) throw new StopError();
+      const action = validatePlan([rawAction], config)[0];
+      const label = describeAIAction(action);
+      const index = steps.length;
+      steps.push(label);
+      plan.push(action);
+      actedThisMessage += 1;
+      onStep(label, index, index + 1);
+      onPlan([...steps]);
+      emit({ type: 'action', label, detail: JSON.stringify(action), index });
+      try {
+        await fn(action);
+        lastInfo = await getPageInfo().catch(() => lastInfo);
+        emit({ type: 'result', label, status: 'ok', url: lastInfo.url });
+      } catch (error) {
+        if (error instanceof StopError || stopNow()) throw new StopError();
+        steps[index] = `${label} — failed`;
+        onStep(steps[index], index, index + 1);
+        emit({ type: 'result', label, status: 'error', error: error.message });
+        throw error;
+      }
+      return action;
+    };
+    const viaCalcExecutor = (action) => runActions([action], {
+      onStep: () => {},
+      appUrl,
+      shouldStop,
+      actionTimeoutMs: config.actionTimeoutMs,
+      retries: config.retries,
+      describe: describeAIAction,
+    });
+
+    try {
+      await startBrowserOnce();
+      if ((await peekHost()) !== 'calculator.net') {
+        await runCalcStep({ action: 'navigate', url: 'https://www.calculator.net/' }, viaCalcExecutor);
+      }
+      await runCalcStep({ action: 'click', target: calcReq.display }, async () => {
+        const shown = await calculateOnPage(calcReq.expression);
+        const shownNum = parseFloat(String(shown || '').replace(/[^0-9.\-]/g, ''));
+        if (Number.isNaN(shownNum) || Math.abs(shownNum - calcReq.value) > 1e-6 * Math.max(1, Math.abs(calcReq.value))) {
+          throw new Error(`Calculator shows "${shown || '(blank)'}" but the expected result is ${formatCalcValue(calcReq.value)}.`);
+        }
+      });
+      emit({ type: 'done', label: 'Reply ready.', status: 'ok' });
+      return {
+        ...lastInfo,
+        answer: `${calcReq.display} = ${formatCalcValue(calcReq.value)}`,
+        steps: [...steps],
+        plan,
+        links: [],
+        content: '',
+        read: null,
+        screenshotFile: null,
+        acted: true,
+        completed: true,
+        mode: 'chat',
+      };
+    } catch (error) {
+      if (error instanceof StopError || stopNow()) throw new StopError();
+      emit({ type: 'done', label: 'Reply ready.', status: 'error' });
+      return {
+        ...lastInfo,
+        answer: `I could not complete the calculation "${calcReq.display}": ${error.message}`,
+        steps: [...steps],
+        plan,
+        links: [],
+        content: '',
+        read: null,
+        screenshotFile: null,
+        acted: steps.length > 0,
+        completed: false,
+        mode: 'chat',
+      };
+    }
+  }
+
   // Direct path for explicit YouTube trailer requests. The model searched
   // without the word "trailer" and opened result #1/#2 by position, landing
   // on breakdown videos while claiming the trailer was playing. Search with
@@ -847,8 +1043,8 @@ async function runChatMessage(message, {
       lastInfo = await getPageInfo().catch(() => ({ title: matched.title, url: matched.url }));
       const openedTitle = String(lastInfo.title || matched.title || '');
       const openedUrl = String(lastInfo.url || matched.url || '');
-      if (!/youtube\.com\/(watch|shorts)|\.be\//.test(openedUrl) || !/trailer/i.test(openedTitle)) {
-        const errText = `Opened "${openedTitle || matched.matchedText}" which is not a trailer.`;
+      if (!/youtube\.com\/(watch|shorts)|\.be\//.test(openedUrl) || !/trailer/i.test(openedTitle) || !titleMatchesTopic(ytTrailer.query, openedTitle)) {
+        const errText = `Opened "${openedTitle || matched.matchedText}" which is not a matching trailer.`;
         steps[clickIndex] = `${clickLabel} — failed`;
         onStep(steps[clickIndex], clickIndex, clickIndex + 1);
         emit({ type: 'result', label: clickLabel, status: 'error', error: errText });
@@ -875,7 +1071,7 @@ async function runChatMessage(message, {
       emit({ type: 'done', label: 'Reply ready.', status: 'error' });
       return {
         ...lastInfo,
-        answer: `I could not play a YouTube trailer for "${ytTrailer.query}": ${error.message}`,
+        answer: `I could not play a YouTube trailer for "${String(ytTrailer.query || '').slice(0, 80)}": ${error.message}`,
         steps: [...steps],
         plan,
         links: [],
@@ -1006,6 +1202,9 @@ async function runChatMessage(message, {
             lastInfo = await getPageInfo().catch(() => lastInfo);
             cleanTitle = String(lastInfo.title || '').replace(/\s*-\s*YouTube$/i, '').trim();
           }
+          if (cleanTitle && !/^youtube$/i.test(cleanTitle) && !titleMatchesTopic(fast.query, cleanTitle)) {
+            throw new Error(`The first result ("${cleanTitle}") does not match the search "${fast.query}".`);
+          }
           fastAnswer = cleanTitle && !/^youtube$/i.test(cleanTitle)
             ? `Now playing: ${cleanTitle}`
             : 'The video is now playing.';
@@ -1041,7 +1240,7 @@ async function runChatMessage(message, {
       emit({ type: 'done', label: 'Reply ready.', status: 'error' });
       return {
         ...lastInfo,
-        answer: `I could not complete "${message}": ${error.message}`,
+        answer: `I could not complete "${String(message || '').slice(0, 200)}": ${error.message}`,
         steps: [...steps],
         plan,
         links: [],
@@ -1332,12 +1531,16 @@ module.exports = {
   looksLikeActionRequest,
   parseWhatsAppSend,
   parseWhatsAppCall,
+  parseCalculatorRequest,
+  evalCalcExpression,
   parseYouTubeTrailerPlay,
   parseYouTubeChoicePlay,
   parseFastCommand,
   splitCommandLines,
   actionSignature,
   usableObservation,
+  isCleanQuery,
+  titleMatchesTopic,
   goalLooksReached,
   expectedCallHint,
 };

@@ -286,15 +286,29 @@ function parseToolEcho(text) {
     }
   }
   // Positional form: name(down) -> first schema property; name(url=…) pairs.
-  const pairs = [...inner.matchAll(/([a-zA-Z_][\w]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,]+))/g)];
+  // Values may contain escaped quotes (type("target: \"calc\"", "2+2")).
+  const schema = toProviderTools().find((tool) => (tool.function?.name || tool.name) === name);
+  const props = Object.keys(schema?.function?.parameters?.properties || schema?.parameters?.properties || {});
+  const unescape = (v) => String(v ?? '').replace(/\\(.)/g, '$1');
+  const pairs = [...inner.matchAll(/([a-zA-Z_][\w]*)\s*=\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^,]+))/g)]
+    .filter((p) => props.includes(p[1]));
   if (pairs.length) {
-    for (const p of pairs) action[p[1]] = (p[2] ?? p[3] ?? p[4] ?? '').trim();
+    for (const p of pairs) {
+      const value = unescape(p[2] ?? p[3] ?? p[4] ?? '').trim();
+      action[p[1]] = p[1] === 'index' ? Number(value) : value;
+    }
+    return action;
+  }
+  const quoted = [...inner.matchAll(/"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'/g)]
+    .map((m) => unescape(m[1] ?? m[2] ?? ''));
+  if (quoted.length && props.length) {
+    quoted.slice(0, props.length).forEach((value, i) => {
+      action[props[i]] = props[i] === 'index' ? Number(value) : value;
+    });
     return action;
   }
   const first = inner.replace(/^["']|["']$/g, '').trim();
   // A bare value only makes sense as the tool's first declared property.
-  const schema = toProviderTools().find((tool) => (tool.function?.name || tool.name) === name);
-  const props = Object.keys(schema?.function?.parameters?.properties || schema?.parameters?.properties || {});
   if (!first || !props.length) return null;
   action[props[0]] = first;
   return action;
@@ -388,6 +402,11 @@ function textToDecision(text) {
   }
   const echo = parseToolEcho(text);
   if (echo) return { decision: 'act', action: echo, reason: '' };
+  // Multi-line answers ("type(...)\npressKey(...)"): recover the first call.
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const lineEcho = parseToolEcho(line);
+    if (lineEcho) return { decision: 'act', action: lineEcho, reason: '' };
+  }
   return null;
 }
 
@@ -623,7 +642,7 @@ async function finalizeResponse(command, context, { config = loadConfig(), shoul
   return text;
 }
 
-async function testConnection({ config = loadConfig(), overrides = null, timeoutMs = 6000 } = {}) {
+async function testConnection({ config = loadConfig(), overrides = null, timeoutMs = 20000 } = {}) {
   if (typeof fetch !== 'function') throw new Error('Node 18+ is required for the AI client.');
   const effective = overrides ? mergeConfig(config, overrides) : config;
   const providerId = PROVIDERS[effective.provider] ? effective.provider : 'ollama';

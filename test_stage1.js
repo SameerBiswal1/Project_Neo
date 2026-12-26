@@ -1,9 +1,9 @@
 // Stage 1 unit checks: allowlist extensions, registry, prompt building.
 const { validatePlan, describeAIAction } = require('./aiPlan');
 const { toProviderTools, isSensitiveAction } = require('./toolRegistry');
-const { parseWhatsAppSend, parseWhatsAppCall, parseYouTubeTrailerPlay, parseYouTubeChoicePlay, parseFastCommand, splitCommandLines, actionSignature, usableObservation, goalLooksReached, expectedCallHint } = require('./chatEngine');
+const { parseWhatsAppSend, parseWhatsAppCall, parseCalculatorRequest, evalCalcExpression, parseYouTubeTrailerPlay, parseYouTubeChoicePlay, parseFastCommand, splitCommandLines, actionSignature, usableObservation, isCleanQuery, titleMatchesTopic, goalLooksReached, expectedCallHint } = require('./chatEngine');
 const { parseToolCallJson, textToDecision, sanitizePickedQuery, fallbackSearchQuery } = require('./ai');
-const { normalizeTargetLabel, samePageUrl } = require('./controller');
+const { normalizeTargetLabel, samePageUrl, openNewTaskTab } = require('./controller');
 const pm = require('./promptManager');
 
 let failed = 0;
@@ -217,6 +217,7 @@ t('send goal needs type plus enter', () => {
   if (expectedCallHint(msg, done[0], [done[0]]) !== 'pressKey(key="enter")') throw new Error('hint should ask for enter');
 });
 t('same page URL comparison for tab reuse', () => {
+  if (typeof openNewTaskTab !== 'function') throw new Error('openNewTaskTab not exported');
   if (!samePageUrl('https://www.youtube.com/results?search_query=lofi', 'https://www.youtube.com/results?search_query=lofi')) throw new Error('same url');
   if (!samePageUrl('https://web.whatsapp.com/', 'https://web.whatsapp.com')) throw new Error('trailing slash');
   if (samePageUrl('https://www.youtube.com/watch?v=1', 'https://www.youtube.com/watch?v=2')) throw new Error('different video treated same');
@@ -416,6 +417,60 @@ t('tool call printed as JSON text is recognized', () => {
   if (!clickCall || clickCall.args.target !== 'Search') throw new Error(`action-shape args lost: ${JSON.stringify(clickCall)}`);
   if (parseToolCallJson('just a normal reply about search') !== null) throw new Error('prose misread as call');
   if (parseToolCallJson('{"name":"evilTool","arguments":{}}') !== null) throw new Error('unknown tool accepted');
+});
+t('calculator requests parse to expression and expected value', () => {
+  const cases = [
+    ['open calculator.net and calculate 2+2', '2+2', 4],
+    ['calculate 45 minus 9', '45-9', 36],
+    ['use the calculator to work out 12 * (3 + 4)', '12*(3+4)', 84],
+    ['calculate 100 divided by 8', '100/8', 12.5],
+  ];
+  for (const [input, expr, value] of cases) {
+    const parsed = parseCalculatorRequest(input);
+    if (!parsed || parsed.expression !== expr || parsed.value !== value) throw new Error(`${input} -> ${JSON.stringify(parsed)}`);
+  }
+  if (parseCalculatorRequest('open calculator.net') !== null) throw new Error('bare open misread as calculation');
+  if (parseCalculatorRequest('calculate the trailer views') !== null) throw new Error('no-expression misread');
+  if (evalCalcExpression('2+3*4') !== 14) throw new Error('precedence wrong');
+  if (evalCalcExpression('-(5-8)') !== 3) throw new Error('unary/parens wrong');
+});
+t('textual multi-arg tool call with escaped quotes is recovered', () => {
+  const d = textToDecision('type("target: \\"calc\\"", "2+2")');
+  if (!d || d.action?.action !== 'type' || d.action?.text !== '2+2') throw new Error(JSON.stringify(d));
+  if (!String(d.action.target).includes('calc')) throw new Error(`target lost: ${JSON.stringify(d)}`);
+  const multi = textToDecision('type("target: \\"calc\\"", "2+2")\npressKey("enter")');
+  if (!multi || multi.action?.action !== 'type') throw new Error(JSON.stringify(multi));
+});
+t('garbled previous-answer text is not accepted as a query', () => {
+  const garbled = 'results for "funny cat videos" are on YouTube. 5. I could not complete "play guitar lessons on youtube": The first result does not match the search';
+  if (isCleanQuery(garbled)) throw new Error('garbled text accepted as clean query');
+  if (!isCleanQuery('guitar lessons for beginners')) throw new Error('normal query rejected');
+  if (parseYouTubeTrailerPlay(`open youtube search ${garbled} and play the trailer`) !== null) throw new Error('trailer parser accepted garbled query');
+  if (parseFastCommand(`open youtube search ${garbled} and play it`) !== null) throw new Error('fast parser accepted garbled query');
+  let rejected = false;
+  try {
+    validatePlan([{ action: 'search', query: garbled, site: 'youtube' }], {});
+  } catch {
+    rejected = true;
+  }
+  if (!rejected) throw new Error('validator accepted sentence query');
+});
+t('played video title must match the requested topic', () => {
+  if (titleMatchesTopic('quantum basket weaving underwater underwater', 'Underwater | Official Trailer [HD]')) throw new Error('loose underwater match passed');
+  if (titleMatchesTopic('zzzqqqxxx nonexistent video 12345', 'Underwater | Official Trailer [HD]')) throw new Error('gibberish query passed');
+  if (!titleMatchesTopic('guitar lessons', 'Guitar Lesson 1 - Absolute Beginner')) throw new Error('guitar lessons rejected');
+  if (!titleMatchesTopic('avengers doomsday trailer', 'Avengers: Doomsday | Final Trailer')) throw new Error('avengers trailer rejected');
+  if (!titleMatchesTopic('lofi music', '1 A.M Study Session [lofi hip hop]')) throw new Error('lofi rejected');
+  if (!titleMatchesTopic('play a video', 'Anything At All')) throw new Error('generic play should pass');
+});
+t('pasted nonsense block splits into three tasks', () => {
+  const block = [
+    'open youtube search quantum basket weaving underwater underwater and play it',
+    'open youtube search zzzqqqxxx nonexistent video 12345 and play it',
+    'play the trailer of the movie that has not released yet',
+  ].join('\n');
+  const parts = splitCommandLines(block);
+  if (!parts || parts.length !== 3) throw new Error(JSON.stringify(parts));
 });
 t('harness helpers: failed-action signature and observation usability', () => {
   const a = validatePlan([{ action: 'click', target: 'Search' }], {})[0];

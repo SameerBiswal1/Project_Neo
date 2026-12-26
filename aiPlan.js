@@ -200,6 +200,11 @@ function cleanSearchQuery(value) {
     query = `${query} trailer`;
   }
   if (!query) throw new Error('query is empty.');
+  // Sentence-length "queries" are usually the model echoing a previous
+  // answer back as a search. Reject so the loop can ask for a real topic.
+  if (query.split(/\s+/).length > 16 || /\bI could not\b/i.test(query) || /\bdoes not match the search\b/i.test(query)) {
+    throw new Error('query looks like a sentence, not a search topic. Use a short topic phrase.');
+  }
   return query;
 }
 
