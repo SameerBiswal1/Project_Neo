@@ -366,11 +366,55 @@ export function ModeSelector({ value, onChange, disabled }) {
 }
 
 
-const THEME_OPTIONS = [
-  { value: 'light', label: 'Light', hint: 'Washi paper' },
-  { value: 'dark', label: 'Dark', hint: 'Moonlit indigo' },
-  { value: 'system', label: 'System', hint: 'Follows your OS' },
+const LIGHT_SCREEN_THEMES = [
+  { value: 'light', label: 'Light', hint: 'Blue & white' },
+  { value: 'washi', label: 'Washi paper', hint: 'Warm cream · Original' },
 ]
+
+const DARK_SCREEN_THEMES = [
+  { value: 'dark', label: 'Dark', hint: 'Midnight blue' },
+  { value: 'moonlit', label: 'Moonlit indigo', hint: 'Night illustration · Original' },
+]
+
+const SYSTEM_THEMES = [
+  { value: 'system', label: 'System', hint: 'Follows your OS · Default' },
+]
+
+const RESOLVED_THEME_NAMES = {
+  light: 'light',
+  washi: 'washi paper',
+  dark: 'dark',
+  moonlit: 'moonlit indigo',
+}
+
+function ThemeChoice({ option, selected, onThemeChange }) {
+  return (
+    <label
+      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors ${
+        selected
+          ? 'border-action bg-selected'
+          : 'border-line hover:border-line-strong'
+      }`}
+    >
+      <input
+        type="radio"
+        name="neo-theme"
+        value={option.value}
+        checked={selected}
+        onChange={() => onThemeChange(option.value)}
+        className="mt-0.5 h-3.5 w-3.5 accent-[var(--color-action)]"
+      />
+      <span className="min-w-0">
+        <span className="block text-[13px] font-medium text-ink">
+          {option.label}
+        </span>
+        <span className="block text-[12px] text-muted">
+          {option.hint}
+        </span>
+      </span>
+    </label>
+  )
+}
 
 function SettingRow({ label, hint, children }) {
   return (
@@ -605,45 +649,80 @@ export function SettingsDialog({
         <div className="space-y-4 overflow-y-auto px-5 py-4">
           <SettingSection
             title="Appearance"
-            description="Pick a theme, or let Neo follow your system setting."
+            description="System is the default and follows your OS. Pick a theme to override it."
           >
             <fieldset className="py-3.5">
               <legend className="sr-only">Theme</legend>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {THEME_OPTIONS.map((option) => {
-                  const selected = theme === option.value
-                  return (
-                    <label
+              <p
+                id="neo-light-screen-themes"
+                className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted"
+              >
+                Light screen choices
+              </p>
+              <div
+                role="group"
+                aria-labelledby="neo-light-screen-themes"
+                className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+              >
+                {LIGHT_SCREEN_THEMES.map((option) => (
+                  <ThemeChoice
+                    key={option.value}
+                    option={option}
+                    selected={theme === option.value}
+                    onThemeChange={onThemeChange}
+                  />
+                ))}
+              </div>
+              <div className="mt-3 border-t border-line pt-3">
+                <p
+                  id="neo-dark-screen-themes"
+                  className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted"
+                >
+                  Dark screen choices
+                </p>
+                <div
+                  role="group"
+                  aria-labelledby="neo-dark-screen-themes"
+                  className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                >
+                  {DARK_SCREEN_THEMES.map((option) => (
+                    <ThemeChoice
                       key={option.value}
-                      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors ${
-                        selected
-                          ? 'border-action bg-selected'
-                          : 'border-line hover:border-line-strong'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="neo-theme"
-                        value={option.value}
-                        checked={selected}
-                        onChange={() => onThemeChange(option.value)}
-                        className="mt-0.5 h-3.5 w-3.5 accent-[var(--color-action)]"
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-[13px] font-medium text-ink">
-                          {option.label}
-                        </span>
-                        <span className="block text-[12px] text-muted">
-                          {option.hint}
-                        </span>
-                      </span>
-                    </label>
-                  )
-                })}
+                      option={option}
+                      selected={theme === option.value}
+                      onThemeChange={onThemeChange}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="mt-3 border-t border-line pt-3">
+                <p
+                  id="neo-system-theme"
+                  className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted"
+                >
+                  Automatic
+                </p>
+                <div
+                  role="group"
+                  aria-labelledby="neo-system-theme"
+                  className="grid grid-cols-1 gap-2"
+                >
+                  {SYSTEM_THEMES.map((option) => (
+                    <ThemeChoice
+                      key={option.value}
+                      option={option}
+                      selected={theme === option.value}
+                      onThemeChange={onThemeChange}
+                    />
+                  ))}
+                </div>
               </div>
               <p className="mt-3 text-[12.5px] leading-5 text-muted">
                 Currently showing the{' '}
-                <span className="font-medium text-ink">{resolvedTheme}</span> theme.
+                <span className="font-medium text-ink">
+                  {RESOLVED_THEME_NAMES[resolvedTheme] || resolvedTheme}
+                </span>{' '}
+                theme.
               </p>
             </fieldset>
           </SettingSection>

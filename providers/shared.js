@@ -36,6 +36,35 @@ function safeParseArgs(raw) {
   }
 }
 
+// OpenAI-compatible APIs require assistant tool_calls entries to carry an id
+// and a type, with arguments serialized as a JSON string. Neo's transcript
+// keeps arguments as an object (Ollama's wire format), so normalize outgoing
+// messages for Groq/OpenAI/CrowLLM without mutating the shared transcript.
+function normalizeOpenAIMessages(messages) {
+  return (Array.isArray(messages) ? messages : []).map((message, messageIndex) => {
+    if (!message || message.role !== 'assistant' || !Array.isArray(message.tool_calls) || !message.tool_calls.length) {
+      return message;
+    }
+    return {
+      ...message,
+      tool_calls: message.tool_calls.map((call, callIndex) => {
+        const fn = call.function || {};
+        const args = fn.arguments;
+        return {
+          ...call,
+          id: call.id || `call_${messageIndex}_${callIndex}`,
+          type: call.type || 'function',
+          function: {
+            ...fn,
+            name: fn.name || call.name || '',
+            arguments: typeof args === 'string' ? args : JSON.stringify(args ?? {}),
+          },
+        };
+      }),
+    };
+  });
+}
+
 // Abort + stop-watchdog context for one AI HTTP request.
 function requestContext(timeoutMs, shouldStop) {
   const controller = new AbortController();
@@ -62,4 +91,4 @@ function requestContext(timeoutMs, shouldStop) {
   };
 }
 
-module.exports = { fetchJson, splitSystem, requireKey, safeParseArgs, requestContext };
+module.exports = { fetchJson, splitSystem, requireKey, safeParseArgs, normalizeOpenAIMessages, requestContext };

@@ -11,6 +11,7 @@ const ADAPTERS = {
   anthropic: require('./providers/anthropic'),
   gemini: require('./providers/gemini'),
   crowllm: require('./providers/crowllm'),
+  groq: require('./providers/groq'),
 };
 
 const PROVIDERS = Object.fromEntries(

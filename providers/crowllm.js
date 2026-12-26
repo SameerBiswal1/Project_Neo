@@ -3,7 +3,7 @@
 // shelf. Neo's default here is GLM-5.3-Flash (`glm-5.3-flash:free`).
 // GLM-5.3-Flash forces thinking, so reasoning tokens count against max_tokens;
 // leave more room than the plain OpenAI adapter does.
-const { fetchJson, requireKey, safeParseArgs } = require('./shared');
+const { fetchJson, requireKey, safeParseArgs, normalizeOpenAIMessages } = require('./shared');
 
 const meta = {
   label: 'CrowLLM (GLM 5.3 Flash free)',
@@ -17,7 +17,7 @@ const meta = {
 function buildBody({ model, config, json, tools, messages }) {
   return {
     model,
-    messages,
+    messages: normalizeOpenAIMessages(messages),
     temperature: config.temperature ?? 0.2,
     max_tokens: 8192,
     // GLM flash models think before answering; the default effort spent

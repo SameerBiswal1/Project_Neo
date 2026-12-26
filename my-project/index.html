@@ -8,7 +8,7 @@
       content="width=device-width, initial-scale=1.0"
     />
 
-    <meta name="theme-color" content="#efe7d4" />
+    <meta name="theme-color" content="#f4f6fb" />
 
     <meta
       name="description"
@@ -27,21 +27,30 @@
       html,
       body {
         margin: 0;
-        background: var(--color-panel, #efe7d4);
-        color: var(--color-ink, #1f1b18);
+        background: var(--color-panel, #f4f6fb);
+        color: var(--color-ink, #17253a);
       }
     </style>
     <script>
-      // Apply the saved theme before first paint so a dark choice does not
-      // flash the light canvas while React mounts.
+      // Apply the saved theme before first paint so a dark or washi choice does
+      // not flash the default light canvas while React mounts.
       (function () {
         try {
           var saved = localStorage.getItem('neo.theme')
-          var dark =
+          var theme = saved
+          if (
+            saved === 'light' ||
+            saved === 'washi' ||
             saved === 'dark' ||
-            ((!saved || saved === 'system') &&
-              window.matchMedia('(prefers-color-scheme: dark)').matches)
-          document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+            saved === 'moonlit'
+          ) {
+            theme = saved
+          } else {
+            theme = window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light'
+          }
+          document.documentElement.dataset.theme = theme
         } catch (error) {
           document.documentElement.dataset.theme = 'light'
         }

@@ -19,6 +19,7 @@ const DEFAULT_PROVIDERS = [
   { id: 'anthropic', label: 'Anthropic (Claude)', defaultBaseUrl: 'https://api.anthropic.com', defaultModel: 'claude-3-5-sonnet-latest', requiresApiKey: true },
   { id: 'gemini', label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', defaultModel: 'gemini-3.1-flash-lite', requiresApiKey: true },
   { id: 'crowllm', label: 'CrowLLM (GLM 5.3 Flash free)', defaultBaseUrl: 'https://crowllm.com/v1', defaultModel: 'glm-5.3-flash:free', defaultFallbackModels: ['glm-4.7-flash:free'], requiresApiKey: true },
+  { id: 'groq', label: 'Groq (GPT-OSS 120B)', defaultBaseUrl: 'https://api.groq.com/openai/v1', defaultModel: 'openai/gpt-oss-120b', requiresApiKey: true },
 ]
 
 const ICONS = {
@@ -173,6 +174,27 @@ function Icon({ name, className = 'h-4 w-4', filled = false }) {
       aria-hidden="true"
     >
       {ICONS[name]}
+    </svg>
+  )
+}
+
+function NeoLogo({ className = 'h-8 w-auto' }) {
+  return (
+    <svg viewBox="0 0 330 102" role="img" aria-label="NEO" className={className}>
+      <title>NEO</title>
+      <g fill="#000000">
+        <rect width="102" height="102" rx="16" />
+        <rect x="114" width="102" height="102" rx="16" />
+        <rect x="228" width="102" height="102" rx="16" />
+      </g>
+      <g fill="#ffffff">
+        <path d="M22 77V25h9l39 34V25h9v52h-9L31 43v34z" />
+        <path d="M136 25h55v9h-46v13h38v9h-38v12h46v9h-55z" />
+        <path
+          fillRule="evenodd"
+          d="M279 25a26 26 0 1 0 0 52 26 26 0 0 0 0-52zm0 9a17 17 0 1 1 0 34 17 17 0 0 1 0-34z"
+        />
+      </g>
     </svg>
   )
 }
@@ -629,7 +651,7 @@ export default function App() {
   const [theme, setTheme] = useState(() => {
     try {
       const saved = localStorage.getItem('neo.theme')
-      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved
+      if (['light', 'washi', 'dark', 'moonlit', 'system'].includes(saved)) return saved
     } catch {
       // Storage unavailable.
     }
@@ -732,9 +754,17 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme
+    const themeColor =
+      resolvedTheme === 'dark'
+        ? '#111a24'
+        : resolvedTheme === 'moonlit'
+          ? '#151924'
+          : resolvedTheme === 'washi'
+            ? '#efe7d4'
+            : '#f4f6fb'
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', resolvedTheme === 'dark' ? '#151924' : '#efe7d4')
+      ?.setAttribute('content', themeColor)
   }, [resolvedTheme])
 
   useEffect(() => {
@@ -974,10 +1004,27 @@ export default function App() {
     [chats]
   )
 
+  // Stop active dictation and invalidate its callbacks so a late speech result
+  // cannot put the just-sent command back into the command bar.
+  function stopVoiceCapture() {
+    const recognition = recognitionRef.current
+    recognitionRef.current = null
+    if (recognition) {
+      try {
+        recognition.abort()
+      } catch {
+        // Already stopped.
+      }
+    }
+    setListening(false)
+    voiceBaseRef.current = ''
+  }
+
   async function send() {
     const text = input.trim()
     if (!text || activeRun) return
 
+    stopVoiceCapture()
     const existing = chats.find((chat) => chat.id === activeChatId)
     const chatId = existing ? existing.id : newId()
     const replyId = newId()
@@ -1041,7 +1088,7 @@ export default function App() {
       const res = await fetch('/api/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: text, mode: executionMode, history }),
+        body: JSON.stringify({ command: text, mode: executionMode, history, conversationId: chatId }),
       })
       let data
       try {
@@ -1347,6 +1394,7 @@ export default function App() {
     voiceBaseRef.current = input.trim()
 
     recognition.onresult = (event) => {
+      if (recognitionRef.current !== recognition) return
       let transcript = ''
       for (let i = 0; i < event.results.length; i += 1) {
         transcript += event.results[i][0].transcript
@@ -1357,6 +1405,7 @@ export default function App() {
       setInput(base ? `${base}${joiner}${transcript}` : transcript)
     }
     recognition.onerror = (event) => {
+      if (recognitionRef.current !== recognition) return
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         setVoiceNotice('Microphone access was denied. Allow it in your browser to use voice commands.')
       } else if (event.error === 'no-speech') {
@@ -1366,8 +1415,9 @@ export default function App() {
       }
     }
     recognition.onend = () => {
-      setListening(false)
+      if (recognitionRef.current !== recognition) return
       recognitionRef.current = null
+      setListening(false)
     }
 
     recognitionRef.current = recognition
@@ -1383,10 +1433,16 @@ export default function App() {
   const [connected, setConnected] = useState(false)
   const [chatQuery, setChatQuery] = useState('')
   const [previewChatId, setPreviewChatId] = useState(null)
+<<<<<<< HEAD
   const [panelOpen, setPanelOpen] = useState(
     () => window.matchMedia('(min-width: 1280px)').matches
   )
   const [previewTabs, setPreviewTabs] = useState([])
+=======
+  // Closed until the user clicks Live Panel; opening it is also what starts
+  // the live page preview.
+  const [panelOpen, setPanelOpen] = useState(false)
+>>>>>>> c2a1c7e27eb6e58948872990d9b9aaf357ba2a19
 
   // Must stay below the socket effect, which creates socketRef.current.
   useEffect(() => {
@@ -1753,9 +1809,7 @@ export default function App() {
         <div className="neo-sidebar-clip">
           <div className="neo-sidebar-content paper-grain border-r border-line bg-panel">
             <div className="flex h-[52px] shrink-0 items-center gap-3 border-b border-line px-5">
-              <span className="inline-flex items-center rounded-md bg-sumi px-2.5 py-1.5">
-                <img src="/neo-logo.svg" alt="NEO" className="h-5 w-auto object-contain" />
-              </span>
+              <NeoLogo className="h-8 w-auto shrink-0" />
               <button
                 type="button"
                 onClick={() => setSidebarOpen(false)}
@@ -1771,7 +1825,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={startNewChat}
-                className="flex h-10 w-full items-center justify-center gap-2.5 rounded-lg bg-cta text-[19px] font-bold text-on-accent shadow-card transition hover:bg-cta-hover"
+                className="flex h-10 w-full items-center justify-start gap-2.5 rounded-lg px-2.5 text-[14px] font-medium text-ink transition hover:bg-selected"
               >
                 <Icon name="plus" className="h-4 w-4" />
                 New Task
@@ -1812,7 +1866,7 @@ export default function App() {
                           aria-current={isActive ? 'true' : undefined}
                           className={`group relative flex items-center rounded-lg border transition ${
                             isActive
-                              ? 'border-line bg-card'
+                              ? 'border-active-line bg-active'
                               : 'border-transparent text-ink hover:bg-card'
                           }`}
                         >
@@ -2260,7 +2314,7 @@ export default function App() {
                           target="_blank"
                           rel="noreferrer"
                           title={url}
-                          className={`flex items-center rounded-lg border bg-card px-3 py-2.5 font-mono text-[13px] hover:border-line-strong ${
+                          className={`flex items-center rounded-lg border bg-link-tint px-3 py-2.5 font-mono text-[13px] hover:border-line-strong ${
                             index === 0
                               ? 'border-action/40 text-link'
                               : 'border-line text-ink'

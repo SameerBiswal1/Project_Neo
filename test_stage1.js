@@ -3,7 +3,12 @@ const { validatePlan, describeAIAction } = require('./aiPlan');
 const { toProviderTools, isSensitiveAction } = require('./toolRegistry');
 const { parseWhatsAppSend, parseWhatsAppCall, parseCalculatorRequest, evalCalcExpression, parseYouTubeTrailerPlay, parseYouTubeChoicePlay, parseFastCommand, splitCommandLines, actionSignature, usableObservation, isCleanQuery, titleMatchesTopic, goalLooksReached, expectedCallHint } = require('./chatEngine');
 const { parseToolCallJson, textToDecision, sanitizePickedQuery, fallbackSearchQuery } = require('./ai');
+<<<<<<< HEAD
 const { normalizeTargetLabel, samePageUrl, openNewTaskTab } = require('./controller');
+=======
+const { normalizeTargetLabel, samePageUrl } = require('./controller');
+const { normalizeOpenAIMessages } = require('./providers/shared');
+>>>>>>> c2a1c7e27eb6e58948872990d9b9aaf357ba2a19
 const pm = require('./promptManager');
 
 let failed = 0;
@@ -503,6 +508,19 @@ t('textToDecision recovers calls from fallback text', () => {
   const d = textToDecision('{"decision":"done","message":"all done"}');
   if (!d || d.decision !== 'done') throw new Error(JSON.stringify(d));
   if (textToDecision('Just a friendly hello, how can I help?') !== null) throw new Error('prose misread');
+});
+
+t('OpenAI-compatible tool_calls are normalized for Groq/OpenAI', () => {
+  const echo = { role: 'assistant', content: '', tool_calls: [{ function: { name: 'search', arguments: { query: 'cats', site: 'youtube' } } }] };
+  const out = normalizeOpenAIMessages([{ role: 'user', content: 'find cats' }, echo]);
+  const call = out[1].tool_calls[0];
+  if (call.type !== 'function' || !call.id) throw new Error(`missing id/type: ${JSON.stringify(call)}`);
+  if (typeof call.function.arguments !== 'string') throw new Error('arguments must be a JSON string');
+  if (call.function.arguments !== '{"query":"cats","site":"youtube"}') throw new Error(call.function.arguments);
+  if (typeof echo.tool_calls[0].function.arguments !== 'object') throw new Error('input transcript mutated');
+  const alreadyString = normalizeOpenAIMessages([{ role: 'assistant', content: '', tool_calls: [{ id: 'abc', type: 'function', function: { name: 'scroll', arguments: '{"direction":"down"}' } }] }]);
+  if (alreadyString[0].tool_calls[0].id !== 'abc' || alreadyString[0].tool_calls[0].function.arguments !== '{"direction":"down"}') throw new Error('existing fields changed');
+  if (normalizeOpenAIMessages([{ role: 'user', content: 'hi' }])[0].role !== 'user') throw new Error('user message changed');
 });
 
 console.log('--- tools:', tools.map((x) => x.function.name).join(', '));

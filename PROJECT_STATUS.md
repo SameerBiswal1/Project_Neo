@@ -75,6 +75,7 @@ Chrome (channel:'chrome', headless:false, persistent profile .chrome-profile/)
 | `anthropic` | `https://api.anthropic.com` | `claude-3-5-sonnet-latest` | `ANTHROPIC_API_KEY` / `NEO_AI_API_KEY` |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `gemini-3.1-flash-lite` | `GEMINI_API_KEY` / `NEO_AI_API_KEY` |
 | `crowllm` | `https://crowllm.com/v1` | `glm-5.3-flash:free` | `CROWLLM_API_KEY` / `NEO_AI_API_KEY` |
+| `groq` | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` | `GROQ_API_KEY` / `NEO_AI_API_KEY` |
 
 Retired Gemini models (e.g. `gemini-2.0-flash`) saved in an old config are migrated transparently to the provider's current default model on load.
 
@@ -253,3 +254,32 @@ All planned work (P1–P13) is done, tested and committed. The only open verific
 
 1. **Verify the remaining cloud providers with real keys** (TEST 9): OpenAI, Anthropic and openaiCompatible are implemented but not executed live. Gemini is verified. Add a key in model settings, run `Test`, then one live command per provider.
 2. Optional polish: multi-task queue, screenshot cleanup, removing unused deps (`dotenv`, `mongoose`).
+
+---
+
+## Accuracy & speed upgrade (intent router, tolerant validation, user memory)
+
+Backend-only changes — no UI file was touched.
+
+- **`intentRouter.js` (new) — instant deterministic commands.** Clear browser commands ("scroll down", "go back then take a screenshot", "open github and search for neo", "open the 3rd result", "type hi in the search box", "open youtube in a new tab", …) are parsed into the same allowlisted actions the model would produce and run with **zero model rounds** (each round was 10-20s and the most common source of wrong tool picks). It is **all-or-nothing**: if any clause is unclear, questions, delegated choices ("as you like"), and anything sensitive (buy/send/log in/delete/password…) return `null` and go to the model path with its approval gate. Every action still goes through `aiPlan.validatePlan`; YouTube searches go straight to the results URL; a redundant "open site" before a search on the same site is dropped; `openResult` is verified (the URL must actually change).
+- **Recovery instead of dead ends.** If a router step fails part-way, `chatEngine` hands the request to the model together with the steps already done and the real error ("do not repeat completed steps"), instead of reporting a failure.
+- **Fixed silently dropped instructions.** The old single-intent fast paths cut anything after "then/and" (e.g. "search X on github then scroll down" only searched). They now decline so the router/model handles the whole request.
+- **`aiPlan.js` — tolerant validation (still strict about safety).** Fixed `opentab`/`newtab`/`switchtab`/`closetab` aliases that mapped to a lowercase name matching no case (the tab URL was silently lost). Added repair for what models actually send: role-prefixed targets (`button: "Sign in"`), ordinal/string indexes (`first`, `#3`, `2nd`), direction/key synonyms (`page down`, `Arrow Down`, `Return`), alternative argument names (`label`, `value`, `q`, …) and generic sites (`the web`). Forbidden fields, private-URL blocking and scheme checks are unchanged (covered by tests).
+- **`userMemory.js` (new) — local memory + instant replies.** Things the user explicitly tells Neo ("my name is …", "I live in …", "remember that …") are saved to `neo-user-memory.json` (gitignored) and injected into the chat and task prompts. Greetings, thanks and "what's my name?" are answered instantly with no model call (the screenshot case where Neo claimed it had no memory). "forget my name" / "forget everything about me" wipes it.
+- **`agentEngine.js`:** when the model finishes with a factual `done` message and nothing was read from a page, that message is the report — the extra `finalizeResponse` model call is skipped.
+- **Tests:** `npm test` now also runs `test_intent.js` (router, validation, memory) and `test_router_flow.js` (engine flow with a fake browser and fake model: zero model calls for routed commands, failure → model hand-off, unverified result caught).
+
+---
+
+## Intelligence layer port (selective, on the existing stack)
+
+Ported the useful ideas from the `enhancing-neo-intelligence-architecture` zip into the existing Express + Socket.IO + Vite app. Not adopted: Next.js/TypeScript/PostgreSQL/Drizzle rewrite, zip browser controller, zip providers, SSE transport, starter UI. Everything remains local-first JSON — no database.
+
+- **Per-conversation context (`conversationContext.js`, gitignored `neo-conversation-context.json`):** keyed by the UI chat id (`conversationId` sent from `App.jsx`), stores the current page, previous page, last search/query/site/results, important entities, recent turns and any pending clarification. Bounded (`30` chats, `10` results, `6` turns) and isolated per chat.
+- **Deterministic follow-ups (`followUpResolver.js`):** resolves “open the second one / best / last / next”, “make it five instead”, “show me ten results”, “search on github instead”, “do the same on wikipedia”, “compare the first two”, “find something better / similar”, “open previous website”, “go back”, etc. from stored context with **zero model calls**. Fresh commands (`scroll down`, `open github`, explicit site searches) stay on the normal fast path.
+- **Clarification instead of guessing:** missing context or ambiguous modifications ask a short question and store it as pending; the answer (“github”, “2”, “cats”, “lofi”) is resolved deterministically on the next turn. Fresh specialized commands (WhatsApp send/call, YouTube trailer) are not swallowed as clarification answers. Clear follow-ups override an older pending clarification.
+- **Grounded page Q&A (`ai.answerFromPage` + `ai.extractivePageAnswer`):** questions like “what is this page about?”, “is this course suitable for beginners?”, “is it free?”, “is this good?” read only the real live task page (never spawn Chrome just to answer) and answer from its title/headings/text; the model is constrained to that page, with a deterministic extractive fallback that avoids negated matches. With no live page, Neo asks which page to open.
+- **Strict verification + recovery (`verification.js`):** `verifyActionOutcome` checks each navigate/search/openResult/click/back/forward/read against real before/after URL, title, results, DOM change or content (including CAPTCHA detection); `verifyGoalAchievement` flags unrecovered failures, results left un-opened, and incomplete/empty actionable goals. Failed `openResult` steps recover by navigating directly to the saved result URL (`recoveryAttempts`, `recovered`).
+- **Response metadata (backwards compatible):** `/api/run` still returns the existing shape; results now also carry optional `verification`, `recoveryAttempts`, `followUp`, `intent`, `pageAnswer`, `clarification` and `recovered`, and timeline `result` events include verification `{ passed, summary }`.
+- **Groq provider (`providers/groq.js`):** OpenAI-compatible adapter for `openai/gpt-oss-120b` (`max_completion_tokens`, `reasoning_effort`, native tools, JSON-mode retry); key lives only in gitignored `neo-ai-config.json` under `apiKeys.groq`. Tool-call history is normalized before replay; mic send-race in the UI is fixed.
+- **Tests:** `npm test` runs `test_neo_intelligence.js` too — 19 checks covering context persistence/isolation, resolver + clarifications, strict verification/recovery, extractive page answers, and full engine flows with fake browser/model (follow-ups, count/site modifications, compare, saved-link recovery, unrecovered failure, grounded/no-live-page Q&A) with zero model calls on deterministic paths.

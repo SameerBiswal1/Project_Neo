@@ -1,6 +1,6 @@
 // OpenAI adapter — official OpenAI API (and the shared wire protocol used by
 // the openaiCompatible adapter) with tool calling and JSON mode.
-const { fetchJson, safeParseArgs } = require('./shared');
+const { fetchJson, safeParseArgs, normalizeOpenAIMessages } = require('./shared');
 
 const meta = {
   label: 'OpenAI',
@@ -19,7 +19,7 @@ module.exports = {
     };
     const body = {
       model: config.model,
-      messages,
+      messages: normalizeOpenAIMessages(messages),
       temperature: config.temperature ?? 0.2,
       max_tokens: 1200,
       ...(json ? { response_format: { type: 'json_object' } } : {}),
