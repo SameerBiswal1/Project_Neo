@@ -3,12 +3,8 @@ const { validatePlan, describeAIAction } = require('./aiPlan');
 const { toProviderTools, isSensitiveAction } = require('./toolRegistry');
 const { parseWhatsAppSend, parseWhatsAppCall, parseCalculatorRequest, evalCalcExpression, parseYouTubeTrailerPlay, parseYouTubeChoicePlay, parseFastCommand, splitCommandLines, actionSignature, usableObservation, isCleanQuery, titleMatchesTopic, goalLooksReached, expectedCallHint } = require('./chatEngine');
 const { parseToolCallJson, textToDecision, sanitizePickedQuery, fallbackSearchQuery } = require('./ai');
-<<<<<<< HEAD
 const { normalizeTargetLabel, samePageUrl, openNewTaskTab } = require('./controller');
-=======
-const { normalizeTargetLabel, samePageUrl } = require('./controller');
 const { normalizeOpenAIMessages } = require('./providers/shared');
->>>>>>> c2a1c7e27eb6e58948872990d9b9aaf357ba2a19
 const pm = require('./promptManager');
 
 let failed = 0;

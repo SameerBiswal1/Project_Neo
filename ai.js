@@ -642,9 +642,6 @@ async function finalizeResponse(command, context, { config = loadConfig(), shoul
   return text;
 }
 
-<<<<<<< HEAD
-async function testConnection({ config = loadConfig(), overrides = null, timeoutMs = 20000 } = {}) {
-=======
 // ---- Grounded answers about the current page ------------------------------
 // The model may answer questions about the open page, but ONLY from the page
 // text we actually extracted. When the model is unavailable, a deterministic
@@ -827,8 +824,7 @@ async function answerFromPage({
   return { answer: fallback, source: 'fallback' };
 }
 
-async function testConnection({ config = loadConfig(), overrides = null, timeoutMs = 6000 } = {}) {
->>>>>>> c2a1c7e27eb6e58948872990d9b9aaf357ba2a19
+async function testConnection({ config = loadConfig(), overrides = null, timeoutMs = 20000 } = {}) {
   if (typeof fetch !== 'function') throw new Error('Node 18+ is required for the AI client.');
   const effective = overrides ? mergeConfig(config, overrides) : config;
   const providerId = PROVIDERS[effective.provider] ? effective.provider : 'ollama';

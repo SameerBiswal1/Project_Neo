@@ -1879,15 +1879,10 @@ async function runChatMessage(message, {
       lastInfo = await getPageInfo().catch(() => ({ title: matched.title, url: matched.url }));
       const openedTitle = String(lastInfo.title || matched.title || '');
       const openedUrl = String(lastInfo.url || matched.url || '');
-<<<<<<< HEAD
+      const afterClick = await snapshotPage();
       if (!/youtube\.com\/(watch|shorts)|\.be\//.test(openedUrl) || !/trailer/i.test(openedTitle) || !titleMatchesTopic(ytTrailer.query, openedTitle)) {
         const errText = `Opened "${openedTitle || matched.matchedText}" which is not a matching trailer.`;
-=======
-      const afterClick = await snapshotPage();
-      if (!/youtube\.com\/(watch|shorts)|\.be\//.test(openedUrl) || !/trailer/i.test(openedTitle)) {
-        const errText = `Opened "${openedTitle || matched.matchedText}" which is not a trailer.`;
         const record = recordVerification({ action: 'click', target: matched.matchedText }, clickAction, beforeClick, afterClick, {}, new Error(errText), 'youtube_trailer');
->>>>>>> c2a1c7e27eb6e58948872990d9b9aaf357ba2a19
         steps[clickIndex] = `${clickLabel} — failed`;
         onStep(steps[clickIndex], clickIndex, clickIndex + 1);
         emit({ type: 'result', label: clickLabel, status: 'error', error: errText, verification: { passed: false, summary: record.summary } });
@@ -2183,22 +2178,6 @@ async function runChatMessage(message, {
       });
     } catch (error) {
       if (error instanceof StopError || stopNow()) throw new StopError();
-<<<<<<< HEAD
-      emit({ type: 'done', label: 'Reply ready.', status: 'error' });
-      return {
-        ...lastInfo,
-        answer: `I could not complete "${String(message || '').slice(0, 200)}": ${error.message}`,
-        steps: [...steps],
-        plan,
-        links: [],
-        content: '',
-        read: null,
-        screenshotFile: null,
-        acted: steps.length > 0,
-        completed: false,
-        mode: 'chat',
-      };
-=======
       if (fast.kind === 'sequence') {
         // Do not dead-end: hand the request to the model together with what
         // already ran and what failed, so it continues from the real page.
@@ -2224,7 +2203,6 @@ async function runChatMessage(message, {
           intent: { kind: 'fast_path', fastKind: fast.kind, failed: true },
         });
       }
->>>>>>> c2a1c7e27eb6e58948872990d9b9aaf357ba2a19
     }
   }
 

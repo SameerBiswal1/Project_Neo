@@ -1433,16 +1433,10 @@ export default function App() {
   const [connected, setConnected] = useState(false)
   const [chatQuery, setChatQuery] = useState('')
   const [previewChatId, setPreviewChatId] = useState(null)
-<<<<<<< HEAD
-  const [panelOpen, setPanelOpen] = useState(
-    () => window.matchMedia('(min-width: 1280px)').matches
-  )
-  const [previewTabs, setPreviewTabs] = useState([])
-=======
   // Closed until the user clicks Live Panel; opening it is also what starts
   // the live page preview.
   const [panelOpen, setPanelOpen] = useState(false)
->>>>>>> c2a1c7e27eb6e58948872990d9b9aaf357ba2a19
+  const [previewTabs, setPreviewTabs] = useState([])
 
   // Must stay below the socket effect, which creates socketRef.current.
   useEffect(() => {
