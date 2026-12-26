@@ -50,10 +50,107 @@ const ACTION_ALIASES = Object.freeze({
   getlinks: 'links',
   takescreenshot: 'screenshot',
   waitforpage: 'wait',
-  opentab: 'opennewtab',
-  newtab: 'opennewtab',
-  switchtab: 'switchtab',
-  closetab: 'closetab',
+  // Canonical (camel-case) names: a lowercase value matches no `case` in
+  // validatePlan and silently produced an action that did nothing.
+  opentab: 'openNewTab',
+  newtab: 'openNewTab',
+  switchtab: 'switchTab',
+  closetab: 'closeTab',
+  // Common model phrasings for the same tools.
+  open: 'navigate',
+  visit: 'navigate',
+  gotourl: 'navigate',
+  opensite: 'navigate',
+  openurl: 'navigate',
+  openwebsite: 'navigate',
+  websearch: 'search',
+  searchweb: 'search',
+  opensearchresult: 'openResult',
+  clickresult: 'openResult',
+  clickelement: 'click',
+  typetext: 'type',
+  entertext: 'type',
+  inputtext: 'type',
+  scrolldown: 'scroll',
+  scrollup: 'scroll',
+  screenshotpage: 'screenshot',
+  readpage: 'read',
+  gettext: 'read',
+  wait_for_page: 'wait',
+  sleep: 'wait',
+  back_page: 'back',
+  navigateback: 'back',
+  navigateforward: 'forward',
+});
+
+// Ordinal words models (and users) use for result positions.
+const ORDINALS = Object.freeze({
+  first: 1, '1st': 1, one: 1, top: 1, best: 1,
+  second: 2, '2nd': 2, two: 2,
+  third: 3, '3rd': 3, three: 3,
+  fourth: 4, '4th': 4, four: 4,
+  fifth: 5, '5th': 5, five: 5,
+  sixth: 6, '6th': 6, six: 6,
+  seventh: 7, '7th': 7, seven: 7,
+  eighth: 8, '8th': 8, eight: 8,
+  ninth: 9, '9th': 9, nine: 9,
+  tenth: 10, '10th': 10, ten: 10,
+});
+
+// Accept "2", "#2", "2nd", "second", "result 3", "the first one" as an index.
+function coerceIndex(value) {
+  if (typeof value === 'number') return value;
+  if (typeof value !== 'string') return value;
+  const text = value.toLowerCase().trim();
+  if (!text) return value;
+  const digits = /^[^\d]*?(\d{1,2})(?:st|nd|rd|th)?[^\d]*$/.exec(text);
+  if (digits) return Number(digits[1]);
+  for (const word of text.split(/[^a-z0-9]+/)) {
+    if (ORDINALS[word]) return ORDINALS[word];
+  }
+  return value;
+}
+
+// Elements are shown to the model as button: "Label" / input: "Label". Models
+// sometimes pass the whole thing back as the target, which matches nothing.
+const ROLE_PREFIX = /^(?:button|link|a|input|textbox|text\s*box|text\s*field|searchbox|search\s*box|combobox|checkbox|radio|tab|menuitem|menu\s*item|option|textarea|heading|image|img|icon|div|span)\s*[:=-]\s*/i;
+
+function stripRolePrefix(value) {
+  if (typeof value !== 'string') return value;
+  let text = value.trim();
+  if (ROLE_PREFIX.test(text)) text = text.replace(ROLE_PREFIX, '').trim();
+  const quoted = /^(["'\u201c\u2018`])([\s\S]+)(["'\u201d\u2019`])$/.exec(text);
+  if (quoted) text = quoted[2].trim();
+  return text || value;
+}
+
+// First non-empty string among several field names models use for the same thing.
+function pick(item, ...keys) {
+  for (const key of keys) {
+    const value = item[key];
+    if (typeof value === 'string' && value.trim()) return value;
+    if (typeof value === 'number') return String(value);
+  }
+  return undefined;
+}
+
+const GENERIC_SITE_WORDS = /^(?:the\s+)?(?:web|internet|online|net|browser|search\s*engine|anywhere|default|any|none|null|google\s+search|web\s+search)$/i;
+
+const DIRECTION_SYNONYMS = Object.freeze({
+  pagedown: 'down', 'page down': 'down', pgdn: 'down', 'page-down': 'down', page_down: 'down', 'scroll down': 'down', downward: 'down', downwards: 'down', more: 'down', next: 'down',
+  pageup: 'up', 'page up': 'up', pgup: 'up', 'page-up': 'up', page_up: 'up', 'scroll up': 'up', upward: 'up', upwards: 'up',
+  start: 'top', home: 'top', beginning: 'top', 'the top': 'top', 'top of page': 'top', 'top of the page': 'top', 'page top': 'top',
+  end: 'bottom', 'the bottom': 'bottom', 'bottom of page': 'bottom', 'bottom of the page': 'bottom', 'page bottom': 'bottom', footer: 'bottom',
+});
+
+const KEY_SYNONYMS = Object.freeze({
+  'arrow down': 'down', arrowdown: 'down', 'arrow up': 'up', arrowup: 'up',
+  'arrow left': 'left', arrowleft: 'left', 'arrow right': 'right', arrowright: 'right',
+  'page down': 'pagedown', pgdn: 'pagedown', page_down: 'pagedown', 'page-down': 'pagedown',
+  'page up': 'pageup', pgup: 'pageup', page_up: 'pageup', 'page-up': 'pageup',
+  'spacebar': 'space', ' ': 'space', 'del': 'delete', 'back space': 'backspace',
+  'enter key': 'enter', 'return key': 'enter', 'escape key': 'escape', 'tab key': 'tab',
+  '\n': 'enter',
 });
 
 const ALLOWED_NAMES = Object.freeze(
@@ -97,7 +194,8 @@ function cleanString(value, max, label) {
 
 function validUrl(value, config = {}) {
   let url = cleanString(value, LIMITS.url, 'url')
-    .replace(/[.?!]+$/, '')
+    .replace(/^[<"'`\u201c\u2018(\[]+|[>"'`\u201d\u2019)\]]+$/g, '')
+    .replace(/[.?!,;]+$/, '')
     .trim();
   // Site names from Neo's alias table ("google", "youtube", ...).
   const compact = url.toLowerCase().replace(/\s+/g, '');
@@ -232,39 +330,47 @@ function validatePlan(raw, config = {}) {
     const action = { type: name };
     switch (name) {
       case 'navigate':
-        action.target = validUrl(item.url ?? item.target, config);
+        action.target = validUrl(pick(item, 'url', 'target', 'link', 'href', 'website', 'site', 'address') ?? item.url, config);
         break;
       case 'search':
-        action.query = cleanSearchQuery(item.query);
-        if (item.site !== undefined && item.site !== null && item.site !== '') {
+        action.query = cleanSearchQuery(pick(item, 'query', 'q', 'text', 'search', 'term', 'keywords') ?? item.query);
+        if (item.site !== undefined && item.site !== null && item.site !== ''
+          && !(typeof item.site === 'string' && GENERIC_SITE_WORDS.test(item.site.trim()))) {
           action.site = validSite(item.site, config);
         } else {
           action.site = null;
         }
         break;
       case 'openResult': {
-        const index = validNumber(item.index, 'index', 1, 10);
+        const index = validNumber(coerceIndex(item.index ?? item.number ?? item.result ?? item.position ?? item.n), 'index', 1, 10);
         if (!Number.isInteger(index)) throw new Error(`${where} index must be a whole number.`);
         action.index = index;
         break;
       }
       case 'click':
-        action.text = cleanString(item.target ?? item.text, LIMITS.target, 'target');
+        action.text = stripRolePrefix(cleanString(pick(item, 'target', 'text', 'label', 'name', 'element', 'button', 'link') ?? item.target, LIMITS.target, 'target'));
         break;
       case 'type':
-        action.target = cleanString(item.target, LIMITS.target, 'target');
-        action.text = cleanString(item.text, LIMITS.text, 'text');
+        action.target = stripRolePrefix(cleanString(pick(item, 'target', 'field', 'label', 'name', 'element', 'input', 'selector', 'placeholder') ?? item.target, LIMITS.target, 'target'));
+        action.text = cleanString(pick(item, 'text', 'value', 'content', 'input_text', 'message', 'query') ?? item.text, LIMITS.text, 'text');
         break;
       case 'press': {
-        const key = cleanString(item.key, 40, 'key').toLowerCase().replace(/^key-?/, '');
+        let key = cleanString(pick(item, 'key', 'keys', 'name') ?? item.key, 40, 'key').toLowerCase().replace(/^key-?/, '').trim();
+        key = KEY_SYNONYMS[key] || key;
+        if (key === 'return') key = 'enter';
+        if (key === 'esc') key = 'escape';
         if (!PRESS_KEYS.has(key)) throw new Error(`${where} uses an unsupported key "${key}".`);
         action.key = key;
         break;
       }
       case 'scroll': {
-        const direction = cleanString(item.direction, 40, 'direction')
+        // "scrollDown" / "scrollUp" aliases carry the direction in their name.
+        const implied = requested === 'scrolldown' ? 'down' : requested === 'scrollup' ? 'up' : undefined;
+        let direction = cleanString(pick(item, 'direction', 'to', 'where') ?? item.direction ?? implied, 40, 'direction')
           .toLowerCase()
+          .trim()
           .replace(/^to\s+(?:the\s+)?/, '');
+        direction = DIRECTION_SYNONYMS[direction] || direction;
         if (!DIRECTIONS.has(direction)) throw new Error(`${where} uses an unsupported direction "${direction}".`);
         action.direction = direction;
         break;
@@ -290,14 +396,14 @@ function validatePlan(raw, config = {}) {
         }
         break;
       case 'switchTab': {
-        const tab = validNumber(item.index, 'index', 1, 12);
+        const tab = validNumber(coerceIndex(item.index ?? item.tab ?? item.number), 'index', 1, 12);
         if (!Number.isInteger(tab)) throw new Error(`${where} index must be a whole number.`);
         action.index = tab;
         break;
       }
       case 'closeTab':
         if (item.index !== undefined && item.index !== null && item.index !== '') {
-          const tab = validNumber(item.index, 'index', 1, 12);
+          const tab = validNumber(coerceIndex(item.index), 'index', 1, 12);
           if (!Number.isInteger(tab)) throw new Error(`${where} index must be a whole number.`);
           action.index = tab;
         } else {

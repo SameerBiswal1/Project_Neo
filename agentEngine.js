@@ -307,8 +307,15 @@ async function runAgentCommand(command, {
   const links = await getPageLinks(8).catch(() => []);
 
   let answer = '';
+  // The model already wrote a factual status when it called "done". For plain
+  // action tasks (nothing was read from a page) that IS the report, so skip the
+  // extra model round — it only paraphrased the same text and cost 5-20s.
+  const doneStatus = String(finalMessage || '').trim();
+  const reusableStatus = done && !readResult && doneStatus.length >= 12 && !/^task complete\.?$/i.test(doneStatus);
   try {
-    answer = await ai.finalizeResponse(command, {
+    if (reusableStatus) {
+      answer = doneStatus;
+    } else answer = await ai.finalizeResponse(command, {
       steps: [...steps],
       log,
       title: lastInfo.title,

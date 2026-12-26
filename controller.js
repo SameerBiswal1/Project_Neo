@@ -1053,6 +1053,108 @@ async function openResultByTitleKeywords(keywords) {
   throw new Error(`Could not find a search result containing "${wanted.join(' ')}" on ${page.url()}.`);
 }
 
+// Extract the visible search results on the current page as structured items.
+// Used to remember what a search found so follow-ups ("open the second one",
+// "compare the first two", "make it five instead") work without re-searching.
+// Best-effort: returns [] when no task page/session is available.
+async function extractSearchResults(limit = 10) {
+  const page = currentTaskPage();
+  if (!page) return [];
+  try {
+    const maxItems = Math.max(1, Math.min(Number(limit) || 10, 20));
+    return await page.evaluate((max) => {
+      const results = [];
+      const seen = new Set();
+      const add = (title, url, snippet = '') => {
+        const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim();
+        const cleanUrl = String(url || '').trim();
+        if (!cleanTitle || cleanTitle.length < 3) return;
+        if (!/^https?:\/\//i.test(cleanUrl) || seen.has(cleanUrl)) return;
+        if (results.length >= max) return;
+        seen.add(cleanUrl);
+        results.push({
+          index: results.length + 1,
+          title: cleanTitle.slice(0, 180),
+          url: cleanUrl.slice(0, 600),
+          ...(snippet ? { snippet: String(snippet).replace(/\s+/g, ' ').trim().slice(0, 220) } : {}),
+        });
+      };
+
+      const host = location.hostname.toLowerCase();
+
+      if (host.includes('youtube.com')) {
+        document.querySelectorAll('ytd-video-renderer, ytd-rich-item-renderer').forEach((card) => {
+          if (results.length >= max) return;
+          const a = card.querySelector('a#video-title, a#video-title-link');
+          if (!a) return;
+          const title = a.textContent || a.getAttribute('title') || '';
+          const channel = card.querySelector('#channel-name')?.textContent || '';
+          add(title, a.href || '', channel ? `Channel: ${channel.trim()}` : '');
+        });
+      }
+
+      if (results.length === 0 && host.includes('duckduckgo.com')) {
+        document.querySelectorAll('article[data-testid="result"], .result, [data-nrn="result"]').forEach((card) => {
+          if (results.length >= max) return;
+          const a = card.querySelector('h2 a, a[data-testid="result-title-a"]');
+          if (!a) return;
+          const snippet = card.querySelector('[data-result="snippet"], .result__snippet')?.textContent || '';
+          add(a.textContent || '', a.href || '', snippet);
+        });
+      }
+
+      if (results.length === 0 && host.includes('google.')) {
+        document.querySelectorAll('#search a h3, #rso a h3').forEach((h3) => {
+          if (results.length >= max) return;
+          const a = h3.closest('a');
+          if (!a) return;
+          const card = h3.closest('div.g, div[data-hveid]');
+          const snippet = card?.querySelector('div[data-sncf], .VwiC3b')?.textContent || '';
+          add(h3.textContent || '', a.href || '', snippet);
+        });
+      }
+
+      if (results.length === 0 && host.includes('github.com')) {
+        document.querySelectorAll('[data-testid="results-list"] a, .repo-list-item a').forEach((a) => {
+          if (results.length >= max) return;
+          if (!a.href || !a.href.includes('github.com/')) return;
+          add(a.textContent || '', a.href, '');
+        });
+      }
+
+      if (results.length === 0 && host.includes('wikipedia.org')) {
+        document.querySelectorAll('#search-results .mw-search-result-heading a, .mw-search-result-heading a').forEach((a) => {
+          if (results.length >= max) return;
+          const card = a.closest('.mw-search-result, li');
+          const snippet = card?.querySelector('.searchresult, .mw-search-result-data')?.textContent || '';
+          add(a.textContent || '', a.href || '', snippet);
+        });
+      }
+
+      if (results.length === 0 && host.includes('bing.com')) {
+        document.querySelectorAll('#b_results h2 a, #b_results li.b_algo h2 a').forEach((a) => {
+          if (results.length >= max) return;
+          const card = a.closest('li.b_algo');
+          const snippet = card?.querySelector('.b_caption p')?.textContent || '';
+          add(a.textContent || '', a.href || '', snippet);
+        });
+      }
+
+      // Generic headings/links fallback.
+      if (results.length === 0) {
+        document.querySelectorAll('main h2 a, main h3 a, article h2 a, h2 a, h3 a').forEach((a) => {
+          if (results.length >= max) return;
+          add(a.textContent || '', a.href || '', '');
+        });
+      }
+
+      return results;
+    }, maxItems);
+  } catch {
+    return [];
+  }
+}
+
 // Screenshot: capture the current page into screenshots/.
 async function takeScreenshot() {
   const page = await ensureTaskPage();
@@ -1424,6 +1526,7 @@ module.exports = {
   searchWeb,
   openSearchResult,
   openResultByTitleKeywords,
+  extractSearchResults,
   takeScreenshot,
   readPageContent,
   goBackPage,

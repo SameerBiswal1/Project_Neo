@@ -15,9 +15,24 @@
 //      unbounded automation run).
 const ai = require('./ai');
 const promptManager = require('./promptManager');
+const userMemory = require('./userMemory');
+const conversationContext = require('./conversationContext');
+const {
+  resolveFollowUp,
+  resolveClarificationReply,
+  siteFromUrl,
+  topicForContext,
+  activeSiteForContext,
+  formatComparison,
+  formatResultsList,
+  cleanMessage,
+} = require('./followUpResolver');
+const { verifyActionOutcome, verifyGoalAchievement } = require('./verification');
+const { parseCommandSequence } = require('./intentRouter');
 const { validatePlan, describeAIAction } = require('./aiPlan');
 const { isSensitiveAction } = require('./toolRegistry');
 const { runActions, StopError } = require('./automation');
+const controller = require('./controller');
 const {
   getBrowser,
   startTaskTab,
@@ -30,8 +45,9 @@ const {
   verifyWhatsAppCallStarted,
   openResultByTitleKeywords,
   verifyWhatsAppMessageSent,
+  samePageUrl,
   IN_USE,
-} = require('./controller');
+} = controller;
 
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_TOOL_ROUNDS = 6; // cap on browser actions per single message
@@ -61,6 +77,36 @@ function looksLikeActionRequest(text) {
   const sentences = value.split(/[.!?\n]/).map((s) => s.trim()).filter(Boolean);
   const actionable = sentences.filter((s) => ACTION_INTENT.test(s) && !CONVERSATIONAL.test(s));
   return actionable.length > 0;
+}
+
+// Questions about the currently open page. They are answered from the real
+// page text (never from model guesses) and ask which page when none is open.
+const PAGE_QUESTION_PATTERNS = [
+  // Specific "about/summary" wording first, so "what is this page about" is
+  // classified as a summary rather than the shorter identity pattern.
+  ['summary', /\bwhat(?:'s| is)\s+this\s+(?:page|website|web\s*site|site)\s+about\b/i],
+  ['summary', /\b(?:summarize|summarise|give\s+me\s+a\s+summary\s+of|summary\s+of|overview\s+of)\s+(?:this|the\s+(?:current|open))\s+(?:page|website|web\s*site|site|webpage|web\s*page|article|content)\b/i],
+  ['summary', /\bwhat\s+does\s+this\s+(?:page|website|web\s*site|site|webpage)\s+(?:say|contain|talk\s+about|show)\b/i],
+  ['identity', /\bwhat(?:'s| is| are)\s+(?:on\s+)?(?:this|the)\s+(?:website|web\s*site|site|page|webpage|web\s*page)\b/i],
+  ['identity', /\bwhat\s+(?:website|web\s*site|site|page|webpage)\s+(?:is\s+this|am\s+i\s+(?:on|looking\s+at)|are\s+we\s+on)\b/i],
+  ['identity', /\bwhat\s+am\s+i\s+(?:looking\s+at|seeing)\b/i],
+  ['location', /\b(?:what\s+page\s+am\s+i\s+on|where\s+am\s+i(?:\s+right\s+now)?)\b/i],
+  ['suitability', /\b(?:is|are)\s+(?:this|it|the\s+(?:page|site|website|webpage|course|program|tool|service|platform))\b[^.?!]{0,60}\b(?:suitable|good|free|paid|worth|safe|legit|reliable|beginner|beginners|for\s+beginners|expensive|cost|costs|pricing|price)\b/i],
+  ['suitability', /\bis\s+this\s+(?:suitable\s+for\s+beginners|good\s+for\s+beginners|beginner[-\s]?friendly|free|good|worth\s+it|safe|legit)\b/i],
+  ['cost', /\bdoes\s+(?:this|it)\s+cost\s+(?:anything|money)?\b/i],
+];
+
+function detectPageQuestion(message) {
+  const text = String(message || '').trim();
+  if (!text || text.includes('\n')) return null;
+  for (const [kind, re] of PAGE_QUESTION_PATTERNS) {
+    if (re.test(text)) return kind;
+  }
+  return null;
+}
+
+function pageQuestionNoticeForNoPage() {
+  return 'Which page do you mean? No website is open in the task tab yet — ask me to open one first, then I can answer from that page.';
 }
 
 const SEND_INTENT = /\b(send|sent|message|massage|msg|reply)\b/i;
@@ -179,6 +225,18 @@ function parseYouTubeTrailerPlay(message) {
 
 const FAST_CLAUSE_CUT = /\s+(?:and\s+then|then|and)\s+(?:play|open|watch|send|click|type|go\s+to|navigate|search|find)\b.*$/i;
 const FAST_BLOCKED_VERBS = /\b(book|buy|purchase|delete|remove|download|submit|upload|login|log\s+in|sign\s+in|create|edit)\b/i;
+// Clauses the single-intent fast paths know how to honour. Anything else after
+// "and/then" used to be cut off and silently ignored ("search X on github then
+// scroll down" only searched), so those requests now go to the router/model.
+const FAST_HANDLED_CLAUSE = /^\s+(?:and\s+then|then|and)\s+(?:play|watch|open)\b/i;
+
+function hasUnhandledClause(value, { allowPlay = false } = {}) {
+  const text = String(value || '');
+  const clause = FAST_CLAUSE_CUT.exec(text);
+  if (clause) return !(allowPlay && FAST_HANDLED_CLAUSE.test(clause[0]));
+  return /\s+then\b/i.test(text) && !(allowPlay && /\s+then\s+(?:play|watch|open)\b/i.test(text));
+}
+
 const FAST_SEARCH_SITES = ['google', 'bing', 'duckduckgo', 'wikipedia', 'github', 'amazon', 'youtube', 'flipkart', 'reddit', 'linkedin', 'facebook', 'netflix', 'stackoverflow', 'chatgpt'];
 
 function cutFastClause(value) {
@@ -232,12 +290,14 @@ function parseFastCommand(message) {
     const search = /\bsearch(?:\s+for)?\s+(.+)$/i.exec(text);
     if (search) {
       const rest = search[1].trim();
+      if (hasUnhandledClause(rest, { allowPlay: true })) return null;
       const query = cutFastClause(rest).replace(/\s+on\s+youtube\.?$/i, '').trim();
       if (!query || isChoiceDelegationQuery(query)) return null;
       return { kind: 'youtubeSearch', query, play: /\b(?:^|\s)(?:and\s+then|then|and)?\s*(?:play|watch|open)\b/i.test(rest) };
     }
     const play = /\b(?:play|watch)\s+(.+)$/i.exec(text);
     if (play) {
+      if (hasUnhandledClause(play[1], { allowPlay: true })) return null;
       const query = cutFastClause(play[1]).replace(/^(?:the\s+)/i, '').replace(/\s+on\s+youtube\.?$/i, '').trim();
       if (query && !isChoiceDelegationQuery(query)) return { kind: 'youtubeSearch', query, play: true };
     }
@@ -258,6 +318,7 @@ function parseFastCommand(message) {
   if (searchAny) {
     const site = FAST_SEARCH_SITES.find((s) => new RegExp(`\\b${s}\\b`, 'i').test(text) && s !== 'youtube');
     if (site) {
+      if (hasUnhandledClause(searchAny[1])) return null;
       const query = cutFastClause(searchAny[1]).replace(new RegExp(`\\s+on\\s+${site}\\.?$`, 'i'), '').trim();
       if (query && !isChoiceDelegationQuery(query)) return { kind: 'siteSearch', site, query };
     }
@@ -509,6 +570,7 @@ function normalizeHistory(history, excludeText) {
  */
 async function runChatMessage(message, {
   history = [],
+  conversationId = 'default',
   onStep = () => {},
   onPlan = () => {},
   onEvent = () => {},
@@ -535,6 +597,542 @@ async function runChatMessage(message, {
   const deadline = Date.now() + (Number(config.taskTimeoutMs) || 480000);
 
   const chatHistory = normalizeHistory(history, message);
+  const rawMessage = String(message || '').trim();
+  const singleLineMessage = rawMessage.length > 0 && !rawMessage.includes('\n');
+  const shortMessage = rawMessage.length > 0 && rawMessage.length <= 280;
+  const ctx = conversationContext.loadContext(conversationId, chatHistory);
+  const verificationRecords = [];
+  let recoveryAttempts = 0;
+
+  // ---- Per-turn helpers: page snapshots, strict verification, results -----
+  const snapshotPage = async () => {
+    const info = await getPageInfo().catch(() => ({ title: '', url: '' }));
+    return { url: String(info?.url || ''), title: String(info?.title || '') };
+  };
+
+  const recordVerification = (rawAction, action, before, after, extra = {}, error = null, strategy = '') => {
+    let outcome;
+    try {
+      outcome = verifyActionOutcome({
+        action: action || rawAction,
+        before,
+        after,
+        error: error ? (error.message || String(error)) : '',
+        extra,
+      });
+    } catch {
+      outcome = { passed: true, summary: 'Verification metadata unavailable.', checks: [] };
+    }
+    const record = {
+      action: action || rawAction || { type: 'unknown' },
+      strategy: strategy || '',
+      passed: Boolean(outcome.passed),
+      summary: String(outcome.summary || ''),
+      ...(outcome.cause ? { cause: String(outcome.cause) } : {}),
+      ...(outcome.suggestedRetryStrategy ? { suggestedRetryStrategy: String(outcome.suggestedRetryStrategy) } : {}),
+      checks: Array.isArray(outcome.checks) ? outcome.checks : [],
+      at: Date.now(),
+    };
+    verificationRecords.push(record);
+    return record;
+  };
+
+  const captureSearchResults = async (limit = 10) => {
+    try {
+      const rows = await controller.extractSearchResults(limit);
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const isResultsLikeUrl = (value) => /[?&](?:q|search_query|search|k|query)=|\/results(?:\b|\/|\?)|\/search(?:\b|\/|\?)/i.test(String(value || ''));
+
+  // Persist how an executed action changed the conversation context.
+  const syncRunContext = ({
+    actions = [],
+    action = null,
+    url = '',
+    title = '',
+    searchResults = undefined,
+    query = '',
+    site = '',
+    objective = '',
+    topic = '',
+    requestedCount = null,
+    clearResults = false,
+  } = {}) => {
+    try {
+      const lastAction = action || actions[actions.length - 1] || null;
+      const hasActions = Boolean(lastAction) || actions.length > 0;
+      conversationContext.updateContextAfterAction(ctx, {
+        action: lastAction,
+        url: url || '',
+        title: title || '',
+        ...(Array.isArray(searchResults) ? { searchResults } : {}),
+        ...(objective ? { objective } : {}),
+        ...(hasActions ? { status: 'running' } : {}),
+        ...(query ? { query } : {}),
+        ...(site ? { site, activeSite: site } : {}),
+        ...(topic ? { topic } : {}),
+        ...(requestedCount !== null && requestedCount !== undefined ? { requestedCount } : {}),
+        ...(clearResults ? { clearResults: true } : {}),
+      });
+    } catch {
+      // Context sync is an enhancement; never fail a reply over it.
+    }
+  };
+
+  // Attach strict verification metadata + recovery count, persist the
+  // conversation context (history, current page, pending clarification) and
+  // return the result. Every return path in this function goes through here.
+  const finalizeResult = (result) => {
+    const keepPending = Boolean(result?.keepPending);
+    const publicResult = { ...(result || {}) };
+    delete publicResult.keepPending;
+    const actions = [...verificationRecords];
+    const failedAction = actions.find((record) => !record.passed);
+    let goal = null;
+    try {
+      if (publicResult.plan?.length && (publicResult.acted || publicResult.steps?.length)) {
+        goal = verifyGoalAchievement({
+          objective: message,
+          plan: publicResult.plan,
+          executed: publicResult.plan,
+          page: { url: publicResult.url || '', title: publicResult.title || '' },
+          verifications: actions,
+          completed: publicResult.completed !== false,
+        });
+      }
+    } catch {
+      goal = null;
+    }
+    const passed = goal ? Boolean(goal.passed) : !failedAction;
+    const cause = !passed
+      ? ((failedAction && (failedAction.cause || failedAction.summary))
+        || (goal && (goal.cause || goal.summary))
+        || 'The action could not be verified.')
+      : '';
+    const retry = !passed
+      ? ((failedAction && failedAction.suggestedRetryStrategy)
+        || (goal && goal.suggestedRetryStrategy)
+        || '')
+      : '';
+    const verification = {
+      passed,
+      summary: goal
+        ? goal.summary
+        : actions.length
+          ? (failedAction ? failedAction.summary : `Verified ${actions.length} action${actions.length === 1 ? '' : 's'}.`)
+          : 'No browser action verification required.',
+      ...(cause ? { cause } : {}),
+      ...(retry ? { suggestedRetryStrategy: retry } : {}),
+      ...(goal ? { goal } : {}),
+      actions,
+    };
+    const out = {
+      ...publicResult,
+      mode: publicResult.mode || 'chat',
+      verification,
+      recoveryAttempts,
+    };
+    try {
+      if (out.url || out.title) {
+        conversationContext.updateContextAfterAction(ctx, { url: out.url || '', title: out.title || '' });
+      }
+      if (!keepPending && out.acted && ctx.pending) conversationContext.clearPendingClarification(ctx);
+      if (ctx.currentTaskObjective && !ctx.pending && ctx.taskCompletionStatus === 'running') {
+        ctx.taskCompletionStatus = out.completed === false ? 'failed' : 'completed';
+      }
+      conversationContext.finishTurn(ctx, { message, answer: String(out.answer || '') });
+      conversationContext.saveContext(ctx);
+    } catch {
+      // Persistence is an enhancement; never fail a reply over it.
+    }
+    return out;
+  };
+
+  // ---- Browser page observation for grounded answers ----------------------
+  const readObservedPage = async () => {
+    const info = await getPageInfo().catch(() => ({ title: '', url: '' }));
+    const infoUrl = String(info?.url || '');
+    const infoTitle = String(info?.title || '');
+    if (!/^https?:\/\//i.test(infoUrl) || infoUrl === 'about:blank') {
+      return { url: '', title: infoTitle, headings: [], text: '', hasPage: false };
+    }
+    let pageData = null;
+    try {
+      const session = controller.getSession?.();
+      const livePage = session && session.page && !session.page.isClosed() ? session.page : null;
+      if (livePage && typeof controller.readPageContent === 'function') {
+        pageData = await controller.readPageContent();
+      }
+    } catch {
+      pageData = null;
+    }
+    return {
+      url: String(pageData?.url || infoUrl),
+      title: String(pageData?.title || infoTitle || ''),
+      headings: Array.isArray(pageData?.headings) ? pageData.headings.filter(Boolean).slice(0, 12) : [],
+      text: String(pageData?.text || ''),
+      hasPage: true,
+    };
+  };
+
+  // ---- Deterministic follow-up / clarification plan executor --------------
+  const runFollowUpPlan = async (followUp) => {
+    const strategy = followUp.strategy || '';
+    const followUpMeta = {
+      type: followUp.type,
+      strategy,
+      resolvedReference: followUp.resolvedReference || null,
+      objective: followUp.objective || '',
+    };
+    const baseResult = (extra = {}) => ({
+      ...lastInfo,
+      steps: [...steps],
+      plan: [...plan],
+      links: [],
+      content: '',
+      read: null,
+      screenshotFile: fastShot || null,
+      acted: false,
+      completed: true,
+      mode: 'chat',
+      followUp: followUpMeta,
+      intent: { kind: 'follow_up', strategy },
+      ...extra,
+    });
+
+    if (followUp.type === 'reply') {
+      conversationContext.clearPendingClarification(ctx);
+      emit({ type: 'done', label: 'Replied.', status: 'ok' });
+      return finalizeResult(baseResult({
+        answer: followUp.answer || '',
+        followUp: { ...followUpMeta, reply: true },
+      }));
+    }
+
+    if (followUp.type === 'clarify') {
+      conversationContext.setPendingClarification(ctx, {
+        question: followUp.question,
+        kind: followUp.pending?.kind || 'clarification',
+        instructions: followUp.pending?.instructions || rawMessage,
+        topic: followUp.pending?.topic || '',
+        site: followUp.pending?.site || '',
+        mode: followUp.pending?.mode || '',
+        ordinal: followUp.pending?.ordinal ?? null,
+        requestedCount: followUp.pending?.requestedCount ?? null,
+      });
+      emit({ type: 'done', label: 'Clarification needed.', status: 'ok' });
+      return finalizeResult(baseResult({
+        answer: followUp.question,
+        keepPending: true,
+        followUp: {
+          ...followUpMeta,
+          clarification: true,
+          question: followUp.question,
+          pending: followUp.pending || null,
+        },
+        clarification: {
+          question: followUp.question,
+          pending: followUp.pending || null,
+        },
+      }));
+    }
+
+    if (followUp.type === 'compare') {
+      conversationContext.clearPendingClarification(ctx);
+      const answer = formatComparison(followUp.items, followUp.topic || topicForContext(ctx));
+      emit({ type: 'done', label: 'Compared captured results.', status: 'ok' });
+      return finalizeResult(baseResult({
+        answer,
+        compare: { count: followUp.items?.length || 0, topic: followUp.topic || topicForContext(ctx) },
+      }));
+    }
+
+    // Everything below executes real browser actions; any pending
+    // clarification is being acted on now.
+    conversationContext.clearPendingClarification(ctx);
+    await startBrowserOnce();
+    let followUpSearchResults = null;
+    let followUpSearchCaptured = false;
+
+    const viaFollowUpExecutor = (action) => runActions([action], {
+      onStep: () => {},
+      appUrl,
+      shouldStop,
+      actionTimeoutMs: config.actionTimeoutMs,
+      retries: config.retries,
+      describe: describeAIAction,
+    });
+
+    const captureLimitFor = (min = 10) => Math.max(10, Math.min(Number(min) || 10, 20));
+
+    const runFollowUpStep = async (rawAction, fn, { captureLimit = 10 } = {}) => {
+      if (stopNow()) throw new StopError();
+      await isPaused();
+      if (stopNow()) throw new StopError();
+      const action = validatePlan([rawAction], config)[0];
+      const label = describeAIAction(action);
+      if (approveAction && isSensitiveAction(action)) {
+        emit({ type: 'approval', label: `Confirmation needed: ${label}` });
+        const verdict = await approveAction(action, true);
+        if (stopNow()) throw new StopError();
+        if (verdict !== 'approved') throw new Error(`Skipped "${label}" because it was declined.`);
+      }
+      const index = steps.length;
+      steps.push(label);
+      plan.push(action);
+      actedThisMessage += 1;
+      onStep(label, index, index + 1);
+      onPlan([...steps]);
+      emit({ type: 'action', label, detail: JSON.stringify(action), index });
+      const before = await snapshotPage();
+      let resultRows = null;
+      try {
+        await fn(action);
+        lastInfo = await getPageInfo().catch(() => lastInfo);
+        if (action.type === 'search' || (action.type === 'navigate' && isResultsLikeUrl(lastInfo.url))) {
+          resultRows = await captureSearchResults(captureLimit);
+          if (action.type === 'search') {
+            followUpSearchResults = resultRows;
+            followUpSearchCaptured = true;
+          }
+        }
+        const after = await snapshotPage();
+        const record = recordVerification(rawAction, action, before, after, {
+          ...(resultRows ? { searchResults: resultRows } : {}),
+        }, null, strategy || 'follow_up');
+        emit({
+          type: 'result',
+          label,
+          status: 'ok',
+          url: lastInfo.url,
+          verification: { passed: record.passed, summary: record.summary },
+        });
+      } catch (error) {
+        if (error instanceof StopError || stopNow()) throw new StopError();
+        const after = await snapshotPage();
+        const record = recordVerification(rawAction, action, before, after, {}, error, strategy || 'follow_up');
+        steps[index] = `${label} — failed`;
+        onStep(steps[index], index, index + 1);
+        emit({
+          type: 'result',
+          label,
+          status: 'error',
+          error: error.message,
+          verification: { passed: false, summary: record.summary },
+        });
+        throw error;
+      }
+      return action;
+    };
+
+    if (followUp.type === 'search') {
+      const query = String(followUp.query || '').trim();
+      const site = String(followUp.site || activeSiteForContext(ctx) || '').trim();
+      if (!query) throw new Error('No search query was resolved.');
+      await runFollowUpStep({ action: 'search', query, ...(site ? { site } : {}) }, viaFollowUpExecutor);
+      const rows = followUpSearchCaptured ? followUpSearchResults : ctx.previousSearchResults;
+      let answer;
+      if (followUp.thenCompare) {
+        const top = (rows || []).slice(0, Math.max(2, Math.min(Number(followUp.thenCompare) || 3, 5)));
+        answer = `Searched${site ? ` on ${site}` : ''} for "${query}".\n${formatComparison(top, query)}`;
+      } else {
+        answer = `Search results for "${query}" are on ${site || 'the web'}.`;
+      }
+      syncRunContext({
+        actions: [...plan],
+        url: lastInfo.url || '',
+        title: lastInfo.title || '',
+        ...(followUpSearchCaptured ? { searchResults: followUpSearchResults } : {}),
+        query,
+        site,
+        topic: query,
+        objective: followUp.objective || message,
+      });
+      emit({ type: 'done', label: 'Reply ready.', status: 'ok' });
+      return finalizeResult(baseResult({
+        ...lastInfo,
+        answer,
+        acted: true,
+        completed: true,
+      }));
+    }
+
+    if (followUp.type === 'count') {
+      const count = Math.max(1, Math.min(Number(followUp.count) || 5, 20));
+      const query = String(followUp.query || ctx.lastSearch?.query || topicForContext(ctx) || '').trim();
+      const site = String(followUp.site || ctx.lastSearch?.site || activeSiteForContext(ctx) || '').trim();
+      if (!query) throw new Error('No topic was resolved for the requested result count.');
+      const existing = Array.isArray(ctx.previousSearchResults) ? ctx.previousSearchResults : [];
+      const sameQuery = ctx.lastSearch?.query && ctx.lastSearch.query.toLowerCase() === query.toLowerCase();
+      const sameSite = !site || !ctx.lastSearch?.site || String(ctx.lastSearch.site).toLowerCase() === site.toLowerCase();
+      const needSearch = Boolean(followUp.forceSearch) || !existing.length || !sameQuery || !sameSite || existing.length < count;
+      if (needSearch) {
+        await runFollowUpStep(
+          { action: 'search', query, ...(site ? { site } : {}) },
+          viaFollowUpExecutor,
+          { captureLimit: captureLimitFor(count) }
+        );
+      }
+      const rows = (followUpSearchCaptured ? followUpSearchResults : existing) || [];
+      const top = rows.slice(0, count);
+      const answer = top.length
+        ? formatResultsList(top, { count, query, site })
+        : `No results were captured for "${query}"${site ? ` on ${site}` : ''}.`;
+      syncRunContext({
+        actions: [...plan],
+        ...(needSearch ? { url: lastInfo.url || '', title: lastInfo.title || '' } : {}),
+        ...(followUpSearchCaptured ? { searchResults: followUpSearchResults } : {}),
+        query,
+        site,
+        topic: query,
+        requestedCount: count,
+        objective: followUp.objective || message,
+      });
+      emit({ type: 'done', label: 'Reply ready.', status: 'ok' });
+      return finalizeResult(baseResult({
+        ...lastInfo,
+        answer,
+        acted: needSearch,
+        completed: true,
+      }));
+    }
+
+    if (followUp.type === 'navigate') {
+      const url = String(followUp.url || '').trim();
+      if (!/^https?:\/\//i.test(url)) throw new Error('No valid URL was resolved.');
+      let host = String(followUp.site || siteFromUrl(url) || '').trim();
+      await runFollowUpStep({ action: 'navigate', url }, viaFollowUpExecutor);
+      try {
+        host = new URL(lastInfo.url || url).hostname.replace(/^www\./, '');
+      } catch {
+        // Keep the site/URL fallback.
+      }
+      syncRunContext({
+        actions: [...plan],
+        url: lastInfo.url || url,
+        title: lastInfo.title || '',
+        site: followUp.site || siteFromUrl(lastInfo.url || url) || host,
+        objective: followUp.objective || message,
+      });
+      emit({ type: 'done', label: 'Reply ready.', status: 'ok' });
+      return finalizeResult(baseResult({
+        ...lastInfo,
+        answer: `Opened ${host}.`,
+        acted: true,
+        completed: true,
+      }));
+    }
+
+    if (followUp.type === 'back') {
+      await runFollowUpStep({ action: 'back' }, viaFollowUpExecutor);
+      const where = lastInfo.title || lastInfo.url || 'the previous page';
+      syncRunContext({
+        actions: [...plan],
+        url: lastInfo.url || '',
+        title: lastInfo.title || '',
+        site: siteFromUrl(lastInfo.url || '') || '',
+        objective: followUp.objective || message,
+      });
+      emit({ type: 'done', label: 'Reply ready.', status: 'ok' });
+      return finalizeResult(baseResult({
+        ...lastInfo,
+        answer: `Went back. Now on: ${where}.`,
+        acted: true,
+        completed: true,
+      }));
+    }
+
+    if (followUp.type === 'open_result') {
+      const index = Number(followUp.index) || 1;
+      const label = followUp.title ? `"${followUp.title}" (#${index})` : `result #${index}`;
+      const openAction = validatePlan([{ action: 'openResult', index }], config)[0];
+      const before = await snapshotPage();
+      let openError = null;
+      try {
+        await runFollowUpStep({ action: 'openResult', index }, viaFollowUpExecutor);
+      } catch (error) {
+        if (error instanceof StopError || stopNow()) throw new StopError();
+        openError = error;
+      }
+      if (!openError) {
+        const after = await snapshotPage();
+        if (!after.url || samePageUrl(before.url, after.url)) {
+          openError = new Error(`Result #${index} did not open a different page.`);
+        }
+      }
+      let recovered = false;
+      if (openError && followUp.url) {
+        // Deterministic recovery: the result URL was captured with the search,
+        // so go straight to it instead of failing on a stale DOM position.
+        recoveryAttempts += 1;
+        emit({ type: 'status', label: 'Opening the saved result link directly\u2026' });
+        try {
+          await runFollowUpStep({ action: 'navigate', url: followUp.url }, viaFollowUpExecutor);
+          recovered = true;
+        } catch (recoverError) {
+          if (recoverError instanceof StopError || stopNow()) throw new StopError();
+          openError = recoverError;
+        }
+      }
+      if (openError && !recovered) {
+        emit({ type: 'done', label: 'Reply ready.', status: 'error' });
+        return finalizeResult(baseResult({
+          ...lastInfo,
+          answer: `I couldn't open ${label}: ${openError.message}`,
+          acted: steps.length > 0,
+          completed: false,
+          followUp: { ...followUpMeta, failed: true },
+        }));
+      }
+      syncRunContext({
+        action: openAction,
+        actions: [openAction],
+        url: lastInfo.url || followUp.url || '',
+        title: lastInfo.title || '',
+        objective: followUp.objective || message,
+      });
+      emit({ type: 'done', label: 'Reply ready.', status: 'ok' });
+      return finalizeResult(baseResult({
+        ...lastInfo,
+        answer: `Opened ${label}${recovered ? ' (saved link)' : ''}.`,
+        acted: true,
+        completed: true,
+        ...(recovered ? { recovered: true } : {}),
+      }));
+    }
+
+    return null;
+  };
+
+  // Instant answers: greetings, thanks and questions about what the user told
+  // Neo ("what's my name") need no model round, so they cost ~0s and can never
+  // be answered wrongly by a model that does not see the older chat.
+  const instant = shouldStop() ? null : userMemory.instantReply(message, { history: chatHistory });
+  if (instant) {
+    if (ctx.pending) conversationContext.clearPendingClarification(ctx);
+    emit({ type: 'done', label: 'Replied.', status: 'ok' });
+    return finalizeResult({
+      title: '',
+      url: '',
+      answer: instant,
+      steps: [],
+      plan: [],
+      links: [],
+      content: '',
+      read: null,
+      screenshotFile: null,
+      acted: false,
+      completed: true,
+      mode: 'chat',
+      intent: { kind: 'instant' },
+    });
+  }
+  // Facts told inside a bigger request ("I live in Pune, open maps") still count.
+  userMemory.learnFrom(message);
   const decisions = []; // raw assistant decisions (for the provider history)
   const steps = [];
   const plan = [];
@@ -559,6 +1157,10 @@ async function runChatMessage(message, {
   let lastFailedSignature = null;
   let lastFailureError = '';
   let initialObservation = null;
+  // Set when a deterministic step sequence fails part-way: the model continues
+  // from the real page instead of the user getting a dead-end error.
+  let resumeNote = '';
+  let fastShot = null;
 
   const startBrowserOnce = async () => {
     if (browserStarted) return;
@@ -606,9 +1208,201 @@ async function runChatMessage(message, {
         last.content = `${last.content}\n\nCurrent page (already open in the task tab): ${JSON.stringify(note)}\nUse ONLY the quoted labels from elements as targets. If this page already satisfies the request, reply saying so or take the next needed step instead of navigating again.`;
       }
     }
+    if (resumeNote) {
+      const note = resumeNote;
+      resumeNote = '';
+      const last = messages[messages.length - 1];
+      if (last && last.role === 'user') last.content = `${last.content}\n\n${note}`;
+    }
     // Append the tool round-trip (assistant decision + real tool result).
     for (const item of extra) messages.push(item);
     return ai.decideNextAction(messages, { config, shouldStop });
+  }
+
+  // ---- Grounded page Q&A: "what is this page", "is it free", "is this
+  // suitable for beginners". Answers come only from the real loaded page text
+  // (extractive fallback when the model is unavailable), and a question with
+  // no page open asks which page instead of inventing one.
+  const pageQuestionKind = singleLineMessage && shortMessage && !shouldStop()
+    ? detectPageQuestion(rawMessage)
+    : null;
+  if (pageQuestionKind) {
+    conversationContext.clearPendingClarification(ctx);
+    const observed = await readObservedPage();
+    if (!observed.hasPage) {
+      const notice = pageQuestionNoticeForNoPage();
+      conversationContext.setPendingClarification(ctx, {
+        question: notice,
+        kind: 'open_target',
+        instructions: rawMessage,
+      });
+      emit({ type: 'done', label: 'Replied.', status: 'ok' });
+      return finalizeResult({
+        title: '',
+        url: '',
+        answer: notice,
+        steps: [],
+        plan: [],
+        links: [],
+        content: '',
+        read: null,
+        screenshotFile: null,
+        acted: false,
+        completed: true,
+        mode: 'chat',
+        keepPending: true,
+        intent: { kind: 'page_question', questionKind: pageQuestionKind, grounded: false },
+        pageAnswer: { questionKind: pageQuestionKind, grounded: false, source: 'clarification' },
+        clarification: { question: notice, pending: { kind: 'open_target' } },
+      });
+    }
+    emit({ type: 'status', label: 'Reading the current page\u2026' });
+    let answerInfo;
+    try {
+      answerInfo = await ai.answerFromPage({ question: rawMessage, page: observed, config, shouldStop });
+    } catch (error) {
+      if (error instanceof StopError || stopNow() || shouldStop()) throw new StopError();
+      answerInfo = {
+        answer: typeof ai.extractivePageAnswer === 'function' ? ai.extractivePageAnswer(rawMessage, observed) : '',
+        source: 'fallback',
+      };
+    }
+    const pageAnswer = String(answerInfo?.answer || '').trim()
+      || 'The page does not contain enough readable text to answer that.';
+    emit({ type: 'done', label: 'Replied.', status: 'ok' });
+    return finalizeResult({
+      ...lastInfo,
+      title: observed.title || lastInfo.title || '',
+      url: observed.url || lastInfo.url || '',
+      answer: pageAnswer,
+      steps: [],
+      plan: [],
+      links: [],
+      content: '',
+      read: null,
+      screenshotFile: null,
+      acted: false,
+      completed: true,
+      mode: 'chat',
+      intent: {
+        kind: 'page_question',
+        questionKind: pageQuestionKind,
+        grounded: true,
+        source: answerInfo?.source || 'model',
+      },
+      pageAnswer: {
+        questionKind: pageQuestionKind,
+        grounded: true,
+        source: answerInfo?.source || 'model',
+        url: observed.url || '',
+        title: observed.title || '',
+        headingsCount: observed.headings.length,
+        textLength: observed.text.length,
+      },
+    });
+  }
+
+  // Hydrate search results from an open results page when context has none
+  // (e.g. the page was opened manually or context was cleared): "open the
+  // second one" then still refers to what is really on screen.
+  const hydrateContextResults = async () => {
+    if (ctx.previousSearchResults?.length) return;
+    const lastUrl = ctx.lastBrowserUrl || '';
+    if (!/^https?:\/\//i.test(lastUrl) || !isResultsLikeUrl(lastUrl)) return;
+    const rows = await captureSearchResults(10);
+    if (!rows.length) return;
+    conversationContext.updateContextAfterAction(ctx, {
+      url: lastUrl,
+      title: ctx.lastBrowserTitle || '',
+      searchResults: rows,
+      ...(ctx.lastSearch?.query ? { query: ctx.lastSearch.query } : {}),
+      ...(ctx.lastSearch?.site ? { site: ctx.lastSearch.site } : {}),
+    });
+  };
+
+  if (singleLineMessage && shortMessage && !shouldStop()) {
+    if (!ctx.previousSearchResults?.length) await hydrateContextResults().catch(() => {});
+  }
+
+  // Deterministic follow-up resolver: runs before the fast path/router/model
+  // so "open the second one", "compare the first two", "make it five instead",
+  // "search on github instead", "do the same on github", "find something
+  // better" and similar work from the stored context without a model round.
+  const followUpPlan = singleLineMessage && shortMessage && !shouldStop()
+    ? resolveFollowUp(rawMessage, ctx)
+    : null;
+
+  // Explicit follow-ups ("make it five instead", "search on github instead",
+  // "do the same on wikipedia", "open the second one" …) are brand-new
+  // instructions and must win over an older pending clarification. Bare
+  // answers ("github", "cats", "2") do not match this list and are resolved
+  // against the pending question below.
+  const followUpOverridesPending = Boolean(followUpPlan && /^(?:cancel|go_back|open_previous_website|task_modification_(?:count|site)|cross_site_replay|compare_results|open_nth_result|open_best_result|open_last_result|open_next_result|pronoun_result|find_better_result|search_similar)$/.test(String(followUpPlan.strategy || '')));
+  const directSpecializedRequest = Boolean(
+    parseWhatsAppSend(rawMessage)
+    || parseWhatsAppCall(rawMessage)
+    || parseYouTubeTrailerPlay(rawMessage)
+  );
+
+  // Pending clarification answer: "github", "the second one", "five instead",
+  // "cats" etc. resolve against the stored pending question.
+  if (singleLineMessage && shortMessage && !shouldStop() && ctx.pending
+    && !followUpOverridesPending && !directSpecializedRequest) {
+    const clarified = resolveClarificationReply(rawMessage, ctx);
+    if (clarified) {
+      try {
+        const resolved = await runFollowUpPlan(clarified);
+        if (resolved) return resolved;
+      } catch (error) {
+        if (error instanceof StopError || stopNow()) throw new StopError();
+        emit({ type: 'done', label: 'Reply ready.', status: 'error' });
+        return finalizeResult({
+          ...lastInfo,
+          answer: `I could not complete that clarification: ${error.message}`,
+          steps: [...steps],
+          plan,
+          links: [],
+          content: '',
+          read: null,
+          screenshotFile: null,
+          acted: steps.length > 0,
+          completed: false,
+          mode: 'chat',
+          intent: { kind: 'follow_up', strategy: clarified.strategy || clarified.type },
+          followUp: { type: clarified.type, strategy: clarified.strategy || '', failed: true },
+        });
+      }
+    }
+  }
+
+  if (followUpPlan) {
+    try {
+      const followed = await runFollowUpPlan(followUpPlan);
+      if (followed) return followed;
+    } catch (error) {
+      if (error instanceof StopError || stopNow()) throw new StopError();
+      emit({ type: 'done', label: 'Reply ready.', status: 'error' });
+      return finalizeResult({
+        ...lastInfo,
+        answer: `I could not complete that follow-up: ${error.message}`,
+        steps: [...steps],
+        plan,
+        links: [],
+        content: '',
+        read: null,
+        screenshotFile: null,
+        acted: steps.length > 0,
+        completed: false,
+        mode: 'chat',
+        intent: { kind: 'follow_up', strategy: followUpPlan.strategy || followUpPlan.type },
+        followUp: {
+          type: followUpPlan.type,
+          strategy: followUpPlan.strategy || '',
+          objective: followUpPlan.objective || '',
+          failed: true,
+        },
+      });
+    }
   }
 
   // Direct path for clear WhatsApp send requests. The local model repeatedly
@@ -630,15 +1424,20 @@ async function runChatMessage(message, {
       onStep(label, index, index + 1);
       onPlan([...steps]);
       emit({ type: 'action', label, detail: JSON.stringify(action), index });
+      const before = await snapshotPage();
       try {
         await fn(action);
         lastInfo = await getPageInfo().catch(() => lastInfo);
-        emit({ type: 'result', label, status: 'ok', url: lastInfo.url });
+        const after = await snapshotPage();
+        const record = recordVerification(rawAction, action, before, after, {}, null, 'whatsapp_send');
+        emit({ type: 'result', label, status: 'ok', url: lastInfo.url, verification: { passed: record.passed, summary: record.summary } });
       } catch (error) {
         if (error instanceof StopError || stopNow()) throw new StopError();
+        const after = await snapshotPage();
+        const record = recordVerification(rawAction, action, before, after, {}, error, 'whatsapp_send');
         steps[index] = `${label} — failed`;
         onStep(steps[index], index, index + 1);
-        emit({ type: 'result', label, status: 'error', error: error.message });
+        emit({ type: 'result', label, status: 'error', error: error.message, verification: { passed: false, summary: record.summary } });
         throw error;
       }
       return action;
@@ -665,8 +1464,16 @@ async function runChatMessage(message, {
         throw new Error(`The message to ${waSend.contact} could not be verified as sent.`);
       }
       const sentAnswer = `Message sent to ${waSend.contact}.`;
+      syncRunContext({
+        actions: [...plan],
+        url: lastInfo.url || '',
+        title: lastInfo.title || '',
+        query: waSend.contact,
+        site: 'whatsapp',
+        objective: `Send WhatsApp message to ${waSend.contact}`,
+      });
       emit({ type: 'done', label: 'Reply ready.', status: 'ok' });
-      return {
+      return finalizeResult({
         ...lastInfo,
         answer: sentAnswer,
         steps: [...steps],
@@ -678,11 +1485,12 @@ async function runChatMessage(message, {
         acted: true,
         completed: true,
         mode: 'chat',
-      };
+        intent: { kind: 'whatsapp_send', contact: waSend.contact },
+      });
     } catch (error) {
       if (error instanceof StopError || stopNow()) throw new StopError();
       emit({ type: 'done', label: 'Reply ready.', status: 'error' });
-      return {
+      return finalizeResult({
         ...lastInfo,
         answer: `I could not send the WhatsApp message to ${waSend.contact}: ${error.message}`,
         steps: [...steps],
@@ -694,7 +1502,8 @@ async function runChatMessage(message, {
         acted: steps.length > 0,
         completed: false,
         mode: 'chat',
-      };
+        intent: { kind: 'whatsapp_send', contact: waSend.contact },
+      });
     }
   }
 
@@ -717,15 +1526,20 @@ async function runChatMessage(message, {
       onStep(label, index, index + 1);
       onPlan([...steps]);
       emit({ type: 'action', label, detail: JSON.stringify(action), index });
+      const before = await snapshotPage();
       try {
         await fn(action);
         lastInfo = await getPageInfo().catch(() => lastInfo);
-        emit({ type: 'result', label, status: 'ok', url: lastInfo.url });
+        const after = await snapshotPage();
+        const record = recordVerification(rawAction, action, before, after, {}, null, 'whatsapp_call');
+        emit({ type: 'result', label, status: 'ok', url: lastInfo.url, verification: { passed: record.passed, summary: record.summary } });
       } catch (error) {
         if (error instanceof StopError || stopNow()) throw new StopError();
+        const after = await snapshotPage();
+        const record = recordVerification(rawAction, action, before, after, {}, error, 'whatsapp_call');
         steps[index] = `${label} — failed`;
         onStep(steps[index], index, index + 1);
-        emit({ type: 'result', label, status: 'error', error: error.message });
+        emit({ type: 'result', label, status: 'error', error: error.message, verification: { passed: false, summary: record.summary } });
         throw error;
       }
       return action;
@@ -751,8 +1565,16 @@ async function runChatMessage(message, {
         throw new Error('the call button was clicked but no call started. Check Chrome microphone/camera permission for WhatsApp and try again.');
       }
       const callAnswer = `${waCall.kind === 'video' ? 'Video calling' : 'Calling'} ${waCall.contact} on WhatsApp.`;
+      syncRunContext({
+        actions: [...plan],
+        url: lastInfo.url || '',
+        title: lastInfo.title || '',
+        query: waCall.contact,
+        site: 'whatsapp',
+        objective: `${waCall.kind === 'video' ? 'Video call' : 'Call'} ${waCall.contact} on WhatsApp`,
+      });
       emit({ type: 'done', label: 'Reply ready.', status: 'ok' });
-      return {
+      return finalizeResult({
         ...lastInfo,
         answer: callAnswer,
         steps: [...steps],
@@ -764,11 +1586,12 @@ async function runChatMessage(message, {
         acted: true,
         completed: true,
         mode: 'chat',
-      };
+        intent: { kind: 'whatsapp_call', contact: waCall.contact, callKind: waCall.kind },
+      });
     } catch (error) {
       if (error instanceof StopError || stopNow()) throw new StopError();
       emit({ type: 'done', label: 'Reply ready.', status: 'error' });
-      return {
+      return finalizeResult({
         ...lastInfo,
         answer: `I could not call ${waCall.contact} on WhatsApp: ${error.message}`,
         steps: [...steps],
@@ -780,7 +1603,8 @@ async function runChatMessage(message, {
         acted: steps.length > 0,
         completed: false,
         mode: 'chat',
-      };
+        intent: { kind: 'whatsapp_call', contact: waCall.contact, callKind: waCall.kind },
+      });
     }
   }
 
@@ -804,15 +1628,26 @@ async function runChatMessage(message, {
       onStep(label, index, index + 1);
       onPlan([...steps]);
       emit({ type: 'action', label, detail: JSON.stringify(action), index });
+      const before = await snapshotPage();
+      let searchRows = null;
       try {
         await fn(action);
         lastInfo = await getPageInfo().catch(() => lastInfo);
-        emit({ type: 'result', label, status: 'ok', url: lastInfo.url });
+        if (action.type === 'search' || (action.type === 'navigate' && isResultsLikeUrl(lastInfo.url))) {
+          searchRows = await captureSearchResults(10);
+        }
+        const after = await snapshotPage();
+        const record = recordVerification(rawAction, action, before, after, {
+          ...(searchRows ? { searchResults: searchRows } : {}),
+        }, null, 'youtube_trailer');
+        emit({ type: 'result', label, status: 'ok', url: lastInfo.url, verification: { passed: record.passed, summary: record.summary } });
       } catch (error) {
         if (error instanceof StopError || stopNow()) throw new StopError();
+        const after = await snapshotPage();
+        const record = recordVerification(rawAction, action, before, after, {}, error, 'youtube_trailer');
         steps[index] = `${label} — failed`;
         onStep(steps[index], index, index + 1);
-        emit({ type: 'result', label, status: 'error', error: error.message });
+        emit({ type: 'result', label, status: 'error', error: error.message, verification: { passed: false, summary: record.summary } });
         throw error;
       }
       return action;
@@ -834,6 +1669,7 @@ async function runChatMessage(message, {
       } else {
         await runYtStep({ action: 'navigate', url: resultsUrl }, viaYtExecutor);
       }
+      const beforeClick = await snapshotPage();
       const matched = await openResultByTitleKeywords(['trailer']);
       const clickAction = validatePlan([{ action: 'click', target: matched.matchedText }], config)[0];
       const clickLabel = describeAIAction(clickAction);
@@ -847,17 +1683,29 @@ async function runChatMessage(message, {
       lastInfo = await getPageInfo().catch(() => ({ title: matched.title, url: matched.url }));
       const openedTitle = String(lastInfo.title || matched.title || '');
       const openedUrl = String(lastInfo.url || matched.url || '');
+      const afterClick = await snapshotPage();
       if (!/youtube\.com\/(watch|shorts)|\.be\//.test(openedUrl) || !/trailer/i.test(openedTitle)) {
         const errText = `Opened "${openedTitle || matched.matchedText}" which is not a trailer.`;
+        const record = recordVerification({ action: 'click', target: matched.matchedText }, clickAction, beforeClick, afterClick, {}, new Error(errText), 'youtube_trailer');
         steps[clickIndex] = `${clickLabel} — failed`;
         onStep(steps[clickIndex], clickIndex, clickIndex + 1);
-        emit({ type: 'result', label: clickLabel, status: 'error', error: errText });
+        emit({ type: 'result', label: clickLabel, status: 'error', error: errText, verification: { passed: false, summary: record.summary } });
         throw new Error(errText);
       }
-      emit({ type: 'result', label: clickLabel, status: 'ok', url: openedUrl });
+      const okRecord = recordVerification({ action: 'click', target: matched.matchedText }, clickAction, beforeClick, afterClick, {}, null, 'youtube_trailer');
+      emit({ type: 'result', label: clickLabel, status: 'ok', url: openedUrl, verification: { passed: okRecord.passed, summary: okRecord.summary } });
       const cleanTitle = openedTitle.replace(/\s*-\s*YouTube$/i, '').trim();
+      syncRunContext({
+        actions: [...plan],
+        url: openedUrl,
+        title: openedTitle,
+        query: ytTrailer.query,
+        site: 'youtube',
+        topic: ytTrailer.query,
+        objective: `Play YouTube trailer for "${ytTrailer.query}"`,
+      });
       emit({ type: 'done', label: 'Reply ready.', status: 'ok' });
-      return {
+      return finalizeResult({
         ...lastInfo,
         answer: `Now playing: ${cleanTitle}`,
         steps: [...steps],
@@ -869,11 +1717,12 @@ async function runChatMessage(message, {
         acted: true,
         completed: true,
         mode: 'chat',
-      };
+        intent: { kind: 'youtube_trailer', query: ytTrailer.query },
+      });
     } catch (error) {
       if (error instanceof StopError || stopNow()) throw new StopError();
       emit({ type: 'done', label: 'Reply ready.', status: 'error' });
-      return {
+      return finalizeResult({
         ...lastInfo,
         answer: `I could not play a YouTube trailer for "${ytTrailer.query}": ${error.message}`,
         steps: [...steps],
@@ -885,7 +1734,8 @@ async function runChatMessage(message, {
         acted: steps.length > 0,
         completed: false,
         mode: 'chat',
-      };
+        intent: { kind: 'youtube_trailer', query: ytTrailer.query },
+      });
     }
   }
 
@@ -919,7 +1769,15 @@ async function runChatMessage(message, {
       }
     }
   }
+  // Deterministic router: clear multi-step commands ("open github and search
+  // for neo", "scroll down", "go back then take a screenshot") run without any
+  // model round. It is all-or-nothing, so anything unclear still reaches the model.
+  if (!fast && !shouldStop()) {
+    const seq = parseCommandSequence(message, { isDelegation: isChoiceDelegationQuery, config });
+    if (seq) fast = { kind: 'sequence', actions: seq.actions };
+  }
   if (fast && !shouldStop()) {
+    let capturedSearchResults = null;
     const runFastStep = async (rawAction, fn) => {
       if (stopNow()) throw new StopError();
       await isPaused();
@@ -939,15 +1797,39 @@ async function runChatMessage(message, {
       onStep(label, index, index + 1);
       onPlan([...steps]);
       emit({ type: 'action', label, detail: JSON.stringify(action), index });
+      const before = await snapshotPage();
+      let resultRows = null;
       try {
         await fn(action);
         lastInfo = await getPageInfo().catch(() => lastInfo);
-        emit({ type: 'result', label, status: 'ok', url: lastInfo.url });
+        if (action.type === 'search' || (action.type === 'navigate' && isResultsLikeUrl(lastInfo.url))) {
+          resultRows = await captureSearchResults(10);
+          if (action.type === 'search' || resultRows.length) capturedSearchResults = resultRows;
+        }
+        const after = await snapshotPage();
+        const record = recordVerification(rawAction, action, before, after, {
+          ...(resultRows ? { searchResults: resultRows } : {}),
+        }, null, 'fast_path');
+        emit({
+          type: 'result',
+          label,
+          status: 'ok',
+          url: lastInfo.url,
+          verification: { passed: record.passed, summary: record.summary },
+        });
       } catch (error) {
         if (error instanceof StopError || stopNow()) throw new StopError();
+        const after = await snapshotPage();
+        const record = recordVerification(rawAction, action, before, after, {}, error, 'fast_path');
         steps[index] = `${label} — failed`;
         onStep(steps[index], index, index + 1);
-        emit({ type: 'result', label, status: 'error', error: error.message });
+        emit({
+          type: 'result',
+          label,
+          status: 'error',
+          error: error.message,
+          verification: { passed: false, summary: record.summary },
+        });
         throw error;
       }
       return action;
@@ -1012,6 +1894,39 @@ async function runChatMessage(message, {
         } else {
           fastAnswer = `Search results for "${fast.query}" are on YouTube.`;
         }
+      } else if (fast.kind === 'sequence') {
+        const seqExec = async (action) => {
+          const part = await viaFastExecutor(action);
+          if (part && part.screenshotFile) fastShot = part.screenshotFile;
+        };
+        for (const raw of fast.actions) {
+          const beforeUrl = raw.action === 'openResult' ? (await getPageInfo().catch(() => lastInfo)).url : '';
+          await runFastStep(raw, seqExec);
+          if (raw.action === 'openResult') {
+            lastInfo = await getPageInfo().catch(() => lastInfo);
+            if (beforeUrl && lastInfo.url === beforeUrl) {
+              throw new Error(`Result #${raw.index} did not open.`);
+            }
+          }
+        }
+        lastInfo = await getPageInfo().catch(() => lastInfo);
+        const onVideo = /youtube\.com\/(watch|shorts)|youtu\.be\//.test(lastInfo.url || '');
+        if (onVideo && fast.actions.some((a) => a.action === 'openResult')) {
+          let cleanTitle = String(lastInfo.title || '').replace(/\s*-\s*YouTube$/i, '').trim();
+          for (let attempt = 0; attempt < 8 && (!cleanTitle || /^youtube$/i.test(cleanTitle)); attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            if (stopNow()) throw new StopError();
+            lastInfo = await getPageInfo().catch(() => lastInfo);
+            cleanTitle = String(lastInfo.title || '').replace(/\s*-\s*YouTube$/i, '').trim();
+          }
+          fastAnswer = cleanTitle && !/^youtube$/i.test(cleanTitle) ? `Now playing: ${cleanTitle}` : 'The video is now playing.';
+        } else {
+          const doneSteps = steps.filter((label) => !/ — failed$/.test(label));
+          fastAnswer = `Done: ${doneSteps.join(', then ').replace(/^(.)/, (c) => c.toLowerCase())}.`;
+          if (lastInfo.title && !fast.actions.every((a) => a.action === 'screenshot')) {
+            fastAnswer += ` Now on: ${lastInfo.title}.`;
+          }
+        }
       } else if (fast.kind === 'whatsappSearch') {
         if ((await peekHost()) !== 'web.whatsapp.com') {
           await runFastStep({ action: 'navigate', url: 'https://web.whatsapp.com' }, viaFastExecutor);
@@ -1022,8 +1937,33 @@ async function runChatMessage(message, {
         await runFastStep({ action: 'search', query: fast.query, site: fast.site }, viaFastExecutor);
         fastAnswer = `Search results for "${fast.query}" are on ${fast.site}.`;
       }
+      // Remember what was searched / captured so follow-ups work next turn.
+      const fastActions = [...plan];
+      const lastSearchAction = [...fastActions].reverse().find((a) => a.type === 'search') || null;
+      let fastQuery = lastSearchAction?.query || '';
+      let fastSite = lastSearchAction?.site || '';
+      if (!fastQuery && fast.kind === 'youtubeSearch') { fastQuery = fast.query || ''; fastSite = 'youtube'; }
+      if (!fastQuery && fast.kind === 'whatsappSearch') { fastQuery = fast.query || ''; fastSite = 'whatsapp'; }
+      if (!fastQuery && fast.kind === 'siteSearch') { fastQuery = fast.query || ''; fastSite = fast.site || ''; }
+      if (!fastQuery && Array.isArray(fast.actions)) {
+        const lastRawSearch = [...fast.actions].reverse().find((a) => a.action === 'search');
+        if (lastRawSearch) { fastQuery = lastRawSearch.query || ''; fastSite = lastRawSearch.site || ''; }
+      }
+      if (!fastSite) fastSite = siteFromUrl(lastInfo.url || '') || '';
+      if (capturedSearchResults === null && fastQuery && isResultsLikeUrl(lastInfo.url)) {
+        capturedSearchResults = await captureSearchResults(10);
+      }
+      syncRunContext({
+        actions: fastActions,
+        url: lastInfo.url || '',
+        title: lastInfo.title || '',
+        ...(capturedSearchResults !== null ? { searchResults: capturedSearchResults } : {}),
+        ...(fastQuery ? { query: fastQuery, topic: fastQuery } : {}),
+        ...(fastSite ? { site: fastSite } : {}),
+        objective: message,
+      });
       emit({ type: 'done', label: 'Reply ready.', status: 'ok' });
-      return {
+      return finalizeResult({
         ...lastInfo,
         answer: fastAnswer,
         steps: [...steps],
@@ -1031,27 +1971,39 @@ async function runChatMessage(message, {
         links: [],
         content: '',
         read: null,
-        screenshotFile: null,
+        screenshotFile: fastShot,
         acted: true,
         completed: true,
         mode: 'chat',
-      };
+        intent: { kind: 'fast_path', fastKind: fast.kind },
+      });
     } catch (error) {
       if (error instanceof StopError || stopNow()) throw new StopError();
-      emit({ type: 'done', label: 'Reply ready.', status: 'error' });
-      return {
-        ...lastInfo,
-        answer: `I could not complete "${message}": ${error.message}`,
-        steps: [...steps],
-        plan,
-        links: [],
-        content: '',
-        read: null,
-        screenshotFile: null,
-        acted: steps.length > 0,
-        completed: false,
-        mode: 'chat',
-      };
+      if (fast.kind === 'sequence') {
+        // Do not dead-end: hand the request to the model together with what
+        // already ran and what failed, so it continues from the real page.
+        const doneSteps = steps.filter((label) => !/ — failed$/.test(label));
+        resumeNote = `A fast path already ran these steps in the browser: ${doneSteps.length ? doneSteps.join('; ') : '(none)'}. It then failed: ${error.message}. Do NOT repeat the completed steps. Continue the user's request from the current page using the page observation, choosing a different approach for the part that failed.`;
+        recoveryAttempts += 1;
+        emit({ type: 'status', label: 'Adjusting the approach…' });
+        fast = null;
+      } else {
+        emit({ type: 'done', label: 'Reply ready.', status: 'error' });
+        return finalizeResult({
+          ...lastInfo,
+          answer: `I could not complete "${message}": ${error.message}`,
+          steps: [...steps],
+          plan,
+          links: [],
+          content: '',
+          read: null,
+          screenshotFile: null,
+          acted: steps.length > 0,
+          completed: false,
+          mode: 'chat',
+          intent: { kind: 'fast_path', fastKind: fast.kind, failed: true },
+        });
+      }
     }
   }
 
@@ -1225,6 +2177,12 @@ async function runChatMessage(message, {
     onStep(label, index, index + 1);
     onPlan([...steps]);
     emit({ type: 'action', label, detail: JSON.stringify(action), index });
+    const before = await snapshotPage();
+    let beforeElements;
+    if (action.type === 'click') {
+      const snap = await getPageSnapshot(40).catch(() => null);
+      beforeElements = Array.isArray(snap?.elements) ? snap.elements : [];
+    }
 
     try {
       const part = await runActions([action], {
@@ -1235,6 +2193,7 @@ async function runChatMessage(message, {
         retries: config.retries,
         describe: describeAIAction,
       });
+      if (failures > 0) recoveryAttempts += 1;
       failures = 0;
       lastFailedSignature = null;
       lastFailureError = '';
@@ -1243,25 +2202,76 @@ async function runChatMessage(message, {
       lastInfo = { title: part.title || '', url: part.url || '' };
       const observation = await observe().catch(() => null);
       if (observation) lastInfo = { title: observation.title || lastInfo.title, url: observation.url || lastInfo.url };
+      // Capture observable page evidence for strict verification metadata.
+      let searchRows = null;
+      if (action.type === 'search' || (action.type === 'navigate' && isResultsLikeUrl(lastInfo.url))) {
+        searchRows = await captureSearchResults(10);
+      }
+      const extra = {};
+      if (searchRows) extra.searchResults = searchRows;
+      if (action.type === 'read') {
+        extra.text = String(part.content || part.read?.text || part.actionResult?.excerpt || '');
+      }
+      if (action.type === 'click') {
+        const snap = await getPageSnapshot(40).catch(() => null);
+        extra.beforeElements = beforeElements || [];
+        extra.afterElements = Array.isArray(snap?.elements) ? snap.elements : [];
+      }
+      const after = await snapshotPage();
+      const record = recordVerification(proposed, action, before, after, extra, null, 'model');
       transcript.push(toolEcho(decision.calls || [proposed]));
       transcript.push(promptManager.browserResultMessage({ action: label, status: 'ok', observation }));
-      emit({ type: 'result', label, status: 'ok', url: lastInfo.url });
+      emit({
+        type: 'result',
+        label,
+        status: 'ok',
+        url: lastInfo.url,
+        verification: { passed: record.passed, summary: record.summary },
+      });
       if (action.type === 'read') {
         // Read results usually deserve a summary — let the user keep chatting.
         const text = String(part.actionResult?.text || '').slice(0, 600);
         if (text) readInfo = part.read;
       }
+      let ctxResults;
+      let ctxQuery = '';
+      let ctxSite = '';
+      if (action.type === 'search') {
+        ctxQuery = action.query || '';
+        ctxSite = action.site || siteFromUrl(lastInfo.url || '') || '';
+        ctxResults = searchRows || [];
+      } else if (action.type === 'navigate') {
+        ctxSite = siteFromUrl(lastInfo.url || action.target || '') || '';
+        if (searchRows) ctxResults = searchRows;
+      }
+      syncRunContext({
+        actions: [action],
+        url: lastInfo.url || '',
+        title: lastInfo.title || '',
+        ...(ctxResults !== undefined ? { searchResults: ctxResults } : {}),
+        ...(ctxQuery ? { query: ctxQuery, topic: ctxQuery } : {}),
+        ...(ctxSite ? { site: ctxSite } : {}),
+        objective: message,
+      });
     } catch (error) {
       if (error instanceof StopError || stopNow()) throw new StopError();
       failures += 1;
       lastFailedSignature = actionSignature(action);
       lastFailureError = error.message;
+      const after = await snapshotPage();
+      const record = recordVerification(proposed, action, before, after, {}, error, 'model');
       const observation = await observe().catch(() => null);
       transcript.push(toolEcho(decision.calls || [proposed]));
       transcript.push(promptManager.browserResultMessage({ action: label, status: 'error', error: error.message, observation }));
       steps[index] = `${label} — failed`;
       onStep(steps[index], index, index + 1);
-      emit({ type: 'result', label, status: 'error', error: error.message });
+      emit({
+        type: 'result',
+        label,
+        status: 'error',
+        error: error.message,
+        verification: { passed: false, summary: record.summary },
+      });
       if (failures >= MAX_FAILURES) {
         answer = `I tried "${label}" but it failed: ${error.message}`;
         break;
@@ -1311,7 +2321,7 @@ async function runChatMessage(message, {
     status: 'ok',
   });
 
-  return {
+  return finalizeResult({
     ...lastInfo,
     answer,
     steps: [...steps],
@@ -1323,7 +2333,8 @@ async function runChatMessage(message, {
     acted: steps.length > 0,
     completed: true,
     mode: 'chat',
-  };
+    intent: { kind: 'model' },
+  });
 }
 
 module.exports = {

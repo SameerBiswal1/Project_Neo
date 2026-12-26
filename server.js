@@ -124,6 +124,11 @@ app.post('/api/run', async (req, res) => {
   // asked), 'task' (force the Observe→Think→Act→Verify automation loop), and
   // 'rules' (deterministic parser). The UI sends the conversation history so
   // chat messages are real context instead of fresh commands.
+  // Stable per-chat id from the UI so follow-ups ("open the second one",
+  // "make it five instead") can use that conversation's stored context.
+  const conversationId = typeof req.body?.conversationId === 'string' && req.body.conversationId.trim()
+    ? req.body.conversationId.trim()
+    : (typeof req.body?.chatId === 'string' && req.body.chatId.trim() ? req.body.chatId.trim() : 'default');
   const requestedMode = ['task', 'rules'].includes(req.body?.mode) ? req.body.mode : 'chat';
   const history = Array.isArray(req.body?.history)
     ? req.body.history
@@ -205,7 +210,7 @@ app.post('/api/run', async (req, res) => {
         if (requestedMode === 'task') {
           lineResult = await runAgentCommand(commandLines[i], { ...lineHooks, memory: taskManager.getHistory() });
         } else if (requestedMode === 'chat') {
-          lineResult = await runChatMessage(commandLines[i], { ...lineHooks, history: runningHistory, memory: taskManager.getHistory() });
+          lineResult = await runChatMessage(commandLines[i], { ...lineHooks, history: runningHistory, memory: taskManager.getHistory(), conversationId });
         } else {
           lineResult = await runCommand(commandLines[i], { appUrl: APP_URL, onStep: stepHooks.onStep, shouldStop });
         }
@@ -245,7 +250,7 @@ app.post('/api/run', async (req, res) => {
     } else if (requestedMode === 'task') {
       result = await runAgentCommand(command, { ...hooks, memory: taskManager.getHistory() });
     } else if (requestedMode === 'chat') {
-      result = await runChatMessage(command, { ...hooks, history, memory: taskManager.getHistory() });
+      result = await runChatMessage(command, { ...hooks, history, memory: taskManager.getHistory(), conversationId });
     } else {
       result = await runCommand(command, { appUrl: APP_URL, onStep, shouldStop });
     }
@@ -269,6 +274,12 @@ app.post('/api/run', async (req, res) => {
       completed,
       timeline: taskManager.getTask()?.timeline || [],
       taskId: task.id,
+      ...(result.verification ? { verification: result.verification } : {}),
+      ...(result.recoveryAttempts !== undefined ? { recoveryAttempts: result.recoveryAttempts } : {}),
+      ...(result.followUp ? { followUp: result.followUp } : {}),
+      ...(result.intent ? { intent: result.intent } : {}),
+      ...(result.pageAnswer ? { pageAnswer: result.pageAnswer } : {}),
+      ...(result.clarification ? { clarification: result.clarification } : {}),
     });
   } catch (error) {
     if (error instanceof StopError || taskManager.shouldStop()) {

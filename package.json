@@ -7,7 +7,7 @@
     "phase2": "node phase2.js",
     "phase3": "node phase3.js",
     "server": "node server.js",
-    "test": "node test_stage1.js && node test_tasks.js",
+    "test": "node test_stage1.js && node test_tasks.js && node test_intent.js && node test_router_flow.js && node test_neo_intelligence.js",
     "test:ai": "node test_decide.js && node test_goaldone.js"
   },
   "dependencies": {

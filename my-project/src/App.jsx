@@ -19,6 +19,7 @@ const DEFAULT_PROVIDERS = [
   { id: 'anthropic', label: 'Anthropic (Claude)', defaultBaseUrl: 'https://api.anthropic.com', defaultModel: 'claude-3-5-sonnet-latest', requiresApiKey: true },
   { id: 'gemini', label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', defaultModel: 'gemini-3.1-flash-lite', requiresApiKey: true },
   { id: 'crowllm', label: 'CrowLLM (GLM 5.3 Flash free)', defaultBaseUrl: 'https://crowllm.com/v1', defaultModel: 'glm-5.3-flash:free', defaultFallbackModels: ['glm-4.7-flash:free'], requiresApiKey: true },
+  { id: 'groq', label: 'Groq (GPT-OSS 120B)', defaultBaseUrl: 'https://api.groq.com/openai/v1', defaultModel: 'openai/gpt-oss-120b', requiresApiKey: true },
 ]
 
 const ICONS = {
@@ -989,10 +990,27 @@ export default function App() {
     [chats]
   )
 
+  // Stop active dictation and invalidate its callbacks so a late speech result
+  // cannot put the just-sent command back into the command bar.
+  function stopVoiceCapture() {
+    const recognition = recognitionRef.current
+    recognitionRef.current = null
+    if (recognition) {
+      try {
+        recognition.abort()
+      } catch {
+        // Already stopped.
+      }
+    }
+    setListening(false)
+    voiceBaseRef.current = ''
+  }
+
   async function send() {
     const text = input.trim()
     if (!text || activeRun) return
 
+    stopVoiceCapture()
     const existing = chats.find((chat) => chat.id === activeChatId)
     const chatId = existing ? existing.id : newId()
     const replyId = newId()
@@ -1056,7 +1074,7 @@ export default function App() {
       const res = await fetch('/api/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: text, mode: executionMode, history }),
+        body: JSON.stringify({ command: text, mode: executionMode, history, conversationId: chatId }),
       })
       let data
       try {
@@ -1362,6 +1380,7 @@ export default function App() {
     voiceBaseRef.current = input.trim()
 
     recognition.onresult = (event) => {
+      if (recognitionRef.current !== recognition) return
       let transcript = ''
       for (let i = 0; i < event.results.length; i += 1) {
         transcript += event.results[i][0].transcript
@@ -1372,6 +1391,7 @@ export default function App() {
       setInput(base ? `${base}${joiner}${transcript}` : transcript)
     }
     recognition.onerror = (event) => {
+      if (recognitionRef.current !== recognition) return
       if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
         setVoiceNotice('Microphone access was denied. Allow it in your browser to use voice commands.')
       } else if (event.error === 'no-speech') {
@@ -1381,8 +1401,9 @@ export default function App() {
       }
     }
     recognition.onend = () => {
-      setListening(false)
+      if (recognitionRef.current !== recognition) return
       recognitionRef.current = null
+      setListening(false)
     }
 
     recognitionRef.current = recognition

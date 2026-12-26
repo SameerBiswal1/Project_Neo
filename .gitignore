@@ -13,3 +13,8 @@ Project_Neo.txt
 NEO_UI.txt
 my-project/src/*.backup
 .agents/
+
+# Local user memory (names/preferences the user told Neo)
+neo-user-memory.json
+# Per-conversation follow-up context (local, lightweight)
+neo-conversation-context.json

@@ -2,6 +2,7 @@
 // Builds the system prompt and the observe→decide message history sent to any
 // provider. Provider-specific formatting stays inside the provider adapters.
 const { toolSummary } = require('./toolRegistry');
+const userMemory = require('./userMemory');
 
 // How many of the most recent turns keep their full page observation; older
 // turns are trimmed to one-liners so the context stays small.
@@ -69,7 +70,9 @@ Decision rules:
 - Every observation carries the "goal" (the user's command). Check it against the latest page: if the page already satisfies the goal, done IMMEDIATELY — never take extra actions after the goal is reached.
   Example: goal "Open example.com" and page.url "https://example.com" → done.
 - Act ONLY toward the user's goal. Never invent extra searches, typed text, clicks or sub-tasks the user did not ask for.
-- Stop as soon as the goal is reached; do not keep acting afterwards.${memorySection(memory)}`;
+- Stop as soon as the goal is reached; do not keep acting afterwards.
+- Recovery: if a click/type target is not found, do NOT guess another label. Call "inspectPage" (or scroll once) to see the real labels, or use "getLinks" and navigate to the right link. A failed target is never retried unchanged.
+- Chain related steps without commentary: when the user asked for several things (e.g. search, then open one, then scroll), do them in order, one tool per turn, and say "done" only after the LAST one.${memorySection(memory)}${userMemory.promptSection()}`;
 }
 
 function observationPayload(turn, command) {
@@ -160,7 +163,8 @@ Act on real requests (critical):
 Browser tools are available (name(arguments)):
 ${toolSummary(toolDescriptions)}
 
-When you decide to use tools: call exactly ONE tool per turn. After a tool runs you will be shown its real result. Keep calling tools while any part of the request is still unfinished, then answer the user or call "done". Never output code, scripts or shell commands.${memorySection(memory)}`;
+When you decide to use tools: call exactly ONE tool per turn. After a tool runs you will be shown its real result. Keep calling tools while any part of the request is still unfinished, then answer the user or call "done". Never output code, scripts or shell commands.
+If a click/type target is not found, do not guess another label: call inspectPage (or scroll once) to see the real labels first.${memorySection(memory)}${userMemory.promptSection()}`;
 }
 
 function buildChatMessages({ history = [], message, config = {}, memory = [], toolDescriptions = true }) {
@@ -188,6 +192,19 @@ function browserResultMessage({ action, status, error, observation, image }) {
   };
 }
 
+// Prompt for grounded answers about the current page. The model receives only
+// the observed page title/URL/headings/text and must not use outside knowledge.
+function pageAnswerSystemPrompt() {
+  return `You answer the user's question about the CURRENT browser page, using ONLY the page data provided by the user message.
+
+Rules:
+- Use only facts present in page.title, page.url, page.headings and page.text. Do not use outside knowledge, guesses or assumptions.
+- If the page text does not contain the answer, say plainly that the page doesn't mention it. You may add what the page does show when useful.
+- Never invent prices, features, ratings, beginner-friendliness, policies or recommendations.
+- Quote or closely paraphrase the page's own wording for specific claims.
+- Be concise: 1-4 short sentences or plain lines. No markdown headings, no code fences, no tool calls.`;
+}
+
 // Prompt for the final report. The engine passes only facts from execution.
 function finalReportPrompt({ completed }) {
   return `You are Neo, a browser agent. Write a short final report (2-4 sentences, plain text only, no markdown headings) based ONLY on the execution facts provided. ${
@@ -203,6 +220,7 @@ module.exports = {
   chatSystemPrompt,
   buildChatMessages,
   browserResultMessage,
+  pageAnswerSystemPrompt,
   finalReportPrompt,
   FULL_OBSERVATION_TURNS,
   MAX_ELEMENTS,

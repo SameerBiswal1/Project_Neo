@@ -7,7 +7,7 @@ const path = require('path');
 const { validatePlan } = require('./aiPlan');
 const { SITES } = require('./controller');
 const { toProviderTools } = require('./toolRegistry');
-const { finalReportPrompt } = require('./promptManager');
+const { finalReportPrompt, pageAnswerSystemPrompt } = require('./promptManager');
 const {
   PROVIDERS,
   PROVIDER_IDS,
@@ -623,6 +623,188 @@ async function finalizeResponse(command, context, { config = loadConfig(), shoul
   return text;
 }
 
+// ---- Grounded answers about the current page ------------------------------
+// The model may answer questions about the open page, but ONLY from the page
+// text we actually extracted. When the model is unavailable, a deterministic
+// extractive fallback answers directly from the title/headings/text (and says
+// so honestly when the page does not mention the asked detail).
+function clipPageText(text, max = 240) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max);
+  const space = cut.lastIndexOf(' ');
+  return `${cut.slice(0, space > max * 0.6 ? space : max).trim()}…`;
+}
+
+function pageSentences(text) {
+  return String(text || '')
+    .replace(/\s+/g, ' ')
+    .split(/(?<=[.!?])\s+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 25 && part.length <= 400);
+}
+
+function pageSummary(info) {
+  const title = info.title || '';
+  const host = pageHost(info.url);
+  const headings = Array.isArray(info.headings) ? info.headings.filter(Boolean).slice(0, 4) : [];
+  const sentences = pageSentences(info.text);
+  const parts = [];
+  if (title) parts.push(`${/^[.!?]/.test(title) ? '' : 'This page is '}"${clipPageText(title, 140)}"${host ? ` on ${host}` : ''}.`);
+  else parts.push(host ? `This page is on ${host}.` : 'The open page has no readable title.');
+  if (headings.length) parts.push(`Main headings: ${headings.map((h) => clipPageText(h, 80)).join('; ')}.`);
+  if (sentences.length) parts.push(clipPageText(sentences.slice(0, 2).join(' '), 360));
+  return parts.join(' ');
+}
+
+function pageHost(url) {
+  try {
+    return new URL(String(url || '')).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+function extractivePageAnswer(question, page = {}) {
+  const info = {
+    url: String(page.url || ''),
+    title: String(page.title || '').trim(),
+    headings: Array.isArray(page.headings) ? page.headings.map((h) => String(h || '').trim()).filter(Boolean).slice(0, 12) : [],
+    text: String(page.text || '').trim(),
+  };
+  const q = String(question || '').toLowerCase();
+  const host = pageHost(info.url);
+  const titleOrHost = info.title || host || info.url;
+  const sentences = pageSentences(info.text);
+  const inTitleOrHeadings = [info.title, ...info.headings].filter(Boolean);
+  const NEGATION_BEFORE = /\b(?:no|not|without|never|neither|nor|isn't|aren't|doesn't|don't|didn't|wasn't|weren't|can't|cannot)\b[^.!?;]{0,40}$/i;
+  const positiveMatch = (sentence, re) => {
+    const flags = re.flags.includes('i') ? re.flags : `${re.flags}i`;
+    const global = new RegExp(re.source, flags.includes('g') ? flags : `${flags}g`);
+    let match;
+    while ((match = global.exec(sentence)) !== null) {
+      const before = sentence.slice(Math.max(0, match.index - 52), match.index);
+      if (!NEGATION_BEFORE.test(before)) return true;
+      if (!match[0].length) global.lastIndex += 1;
+    }
+    return false;
+  };
+  const findMatch = (re) => {
+    const fromText = sentences.find((sentence) => positiveMatch(sentence, re));
+    if (fromText) return { quote: fromText, source: 'text' };
+    const fromHead = inTitleOrHeadings.find((part) => positiveMatch(part, re));
+    if (fromHead) return { quote: fromHead, source: 'heading' };
+    return null;
+  };
+  const opening = () => {
+    const bits = [];
+    const lead = sentences[0] ? clipPageText(sentences[0], 260) : '';
+    if (lead) bits.push(lead);
+    const headings = info.headings.slice(0, 4);
+    if (headings.length) bits.push(`Headings: ${headings.map((h) => clipPageText(h, 70)).join('; ')}.`);
+    if (!bits.length && info.title) bits.push(`Title: "${clipPageText(info.title, 140)}".`);
+    return bits.join(' ');
+  };
+
+  // Summaries / page contents (checked before identity so "what is this page
+  // about" gets a summary instead of only "You are on …").
+  if (/\b(?:summar|summary|overview)\b/.test(q)
+    || /\bwhat\s+does\s+this\s+(?:page|website|site|webpage)\s+(?:say|contain|talk\s+about|show)\b/.test(q)
+    || /\bwhat(?:'s| is)\s+this\s+(?:page|website|site)\s+about\b/.test(q)) {
+    return pageSummary(info);
+  }
+
+  // Location / identity questions.
+  if (/\b(?:where\s+am\s+i|what\s+(?:website|site)\s+(?:is\s+this|am\s+i\s+on)|what\s+page\s+am\s+i\s+on)\b/.test(q)
+    || /\bwhat\s+is\s+this\s+(?:website|web\s*site|site|page|webpage)\b/.test(q)) {
+    const intro = `You are on "${clipPageText(titleOrHost, 140)}"${host ? ` (${host})` : ''}${info.url ? ` — ${info.url}` : ''}.`;
+    const extra = opening();
+    return extra && !/\b(?:about|summar)/.test(q) ? `${intro} ${extra}` : intro;
+  }
+
+  // Beginner suitability (only the page's own wording counts).
+  if (/\b(?:beginner|beginners|beginner[-\s]?friendly)\b/.test(q)) {
+    const match = findMatch(/\b(?:beginner|beginners|beginner[-\s]?friendly|basics|introductory|introduction|getting\s+started|start\s+here|from\s+scratch|no\s+experience|new\s+to)\b/i);
+    if (match) {
+      return `${match.source === 'text' ? 'The page says' : 'The page mentions'}: "${clipPageText(match.quote, 260)}".`;
+    }
+    return `The page does not explicitly say whether it is suitable for beginners.${opening() ? ` It shows: ${opening()}` : ''}`;
+  }
+
+  // Free / paid / pricing questions.
+  if (/\b(?:free|cost|costs|price|pricing|paid|subscription|expensive)\b/.test(q)) {
+    const free = findMatch(/\bfree\b|\bno\s+cost\b|\bopen[-\s]?source\b|\bfree\s+tier\b|\btrial\b/i);
+    const paid = findMatch(/\$\s?\d|\bprice|pricing|\bpaid\b|\bsubscription\b|\bper\s+month\b|\/\s?mo\b|\bbilling\b|\bpremium\b/i);
+    if (free && paid) return `The page mentions both: "${clipPageText(free.quote, 220)}" and "${clipPageText(paid.quote, 220)}".`;
+    if (free) return `The page says: "${clipPageText(free.quote, 260)}".`;
+    if (paid) return `The page mentions pricing/paid terms: "${clipPageText(paid.quote, 260)}".`;
+    return 'The page does not mention whether it is free or paid.';
+  }
+
+  // Quality / trust / "is it good".
+  if (/\b(?:good|better|worth|safe|legit|reliable|trustworthy|recommended)\b/.test(q)) {
+    const match = findMatch(/\b(?:rating|rated|reviews?|trusted|secure|safe|recommended|award|testimonial|certified)\b/i);
+    if (match) return `The page mentions: "${clipPageText(match.quote, 260)}". I can't judge beyond what the page says.`;
+    return `The page does not give a clear quality or trust verdict.${opening() ? ` What it shows: ${opening()}` : ''}`;
+  }
+
+  return pageSummary(info);
+}
+
+function sanitizePageAnswer(value) {
+  let text = String(value || '').trim();
+  if (!text) return '';
+  text = text.replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/i, '').trim();
+  text = text.replace(/^(?:answer|response)\s*:\s*/i, '').trim();
+  if (!text || /^[\[{]/.test(text)) return '';
+  return text.slice(0, 1200);
+}
+
+async function answerFromPage({
+  question,
+  page,
+  config = loadConfig(),
+  shouldStop = () => false,
+  timeoutMs = null,
+} = {}) {
+  const observed = {
+    url: String(page?.url || ''),
+    title: String(page?.title || ''),
+    headings: (Array.isArray(page?.headings) ? page.headings : []).slice(0, 12).map((h) => String(h || '').slice(0, 120)),
+    text: String(page?.text || '').slice(0, 6000),
+  };
+  const fallback = extractivePageAnswer(question, observed);
+  if (observed.text.trim().length < 20) return { answer: fallback, source: 'fallback' };
+  const limit = Math.max(6000, Math.min(Number(timeoutMs) || Number(config.answerTimeoutMs) || 30000, 45000));
+  try {
+    const { text } = await chatWithProvider(
+      [
+        { role: 'system', content: pageAnswerSystemPrompt() },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            question: String(question || ''),
+            page: {
+              url: observed.url,
+              title: observed.title,
+              headings: observed.headings,
+              text: observed.text.slice(0, 5000),
+            },
+          }),
+        },
+      ],
+      { config, timeoutMs: limit, shouldStop, json: false }
+    );
+    const answer = sanitizePageAnswer(text);
+    if (answer) return { answer, source: 'model' };
+  } catch (error) {
+    if (shouldStop()) throw error;
+    console.warn(`[neo] page answer model failed (${error.message}); using extractive fallback.`);
+  }
+  return { answer: fallback, source: 'fallback' };
+}
+
 async function testConnection({ config = loadConfig(), overrides = null, timeoutMs = 6000 } = {}) {
   if (typeof fetch !== 'function') throw new Error('Node 18+ is required for the AI client.');
   const effective = overrides ? mergeConfig(config, overrides) : config;
@@ -657,6 +839,8 @@ module.exports = {
   sanitizePickedQuery,
   fallbackSearchQuery,
   chatReply,
+  answerFromPage,
+  extractivePageAnswer,
   finalizeResponse,
   testConnection,
   extractJson,
