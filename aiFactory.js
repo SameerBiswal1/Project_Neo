@@ -12,6 +12,7 @@ const ADAPTERS = {
   gemini: require('./providers/gemini'),
   crowllm: require('./providers/crowllm'),
   groq: require('./providers/groq'),
+  openrouter: require('./providers/openrouter'),
 };
 
 const PROVIDERS = Object.fromEntries(

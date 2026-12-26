@@ -1,6 +1,6 @@
 # Neo — Project Status
 
-_Last updated: 2026-12-19_
+_Last updated: 2026-12-26_
 
 Neo is a Windows desktop-style browser-task automation app: a plain-English command bar drives a **visible, persistent Chrome browser** through Playwright. Phases 1–3 (command bar, browser controller, AI planning) are complete and pushed. The agent upgrade is complete: Neo now runs a real **Observe → Think → Act → Verify** agent loop with a modular multi-provider AI layer, a tool registry, recovery/retries, task states with pause/approval, Socket.IO live updates, a richer UI (activity timeline, live preview, task history) and local-first memory.
 
@@ -24,7 +24,7 @@ server.js (Express 5 + socket.io, http://localhost:3001)
                 │   promptManager.js  — NEO system prompt + decision messages + memory
                 │   ai.js             — decideNextAction / finalizeResponse (provider-agnostic)
                 │   aiFactory.js      — provider registry + common chat/test interface
-                │   providers/*.js    — ollama | openai | openaiCompatible | anthropic | gemini | crowllm
+                │   providers/*.js    — ollama | openai | openaiCompatible | anthropic | gemini | crowllm | groq | openrouter
                 │   toolRegistry.js   — 18 allowlisted tools + done control tool + sensitivity rules
                 ▼
         aiPlan.js  ← THE execution boundary: every proposed action is validated here
@@ -62,7 +62,7 @@ Chrome (channel:'chrome', headless:false, persistent profile .chrome-profile/)
 
 - React 19, Vite ^8.4, `@vitejs/plugin-react`, `@tailwindcss/vite`, `oxlint`
 - **`socket.io-client`** — live activity timeline, approval prompts, task history
-- Styling: Tailwind v4, dark monochrome theme (neutral-950/900/800 + white accents)
+- Styling: Tailwind v4, four selectable themes in `index.css` - default light (cool gray rails, near-white canvas, white cards, charcoal accents), Washi paper, Graphite dark (canvas `#111216`, sidebar `#17181D`, panel `#1C1E24`, cards `#22242B`, borders `#30323A`, text `#F3F4F6` / `#9699A5`), and moonlit indigo. Combined UI direction: Inter typography (13px supporting UI, 16px conversation text at 1.55 line-height, 14px chat-history rows, 11px/600 uppercase labels at 0.06em tracking, JetBrains Mono 12px restricted to technical logs, step counters and raw URLs) and a compact Linear-style chat rail with a Cmd/Ctrl+K search shortcut; Arc-style floating live-browser panel (rounded card, URL chrome, quiet tab pills); Raycast-style compact 32/28px controls and 8px button radius; Claude-style clean conversation (soft user bubble, plain assistant prose, subtle execution plan).
 - Persistence: chat history in `localStorage['neo.chats.v1']`; sidebar width `neo.sidebar.width`
 
 **AI providers (modular adapters in `providers/`)**
@@ -76,6 +76,7 @@ Chrome (channel:'chrome', headless:false, persistent profile .chrome-profile/)
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `gemini-3.1-flash-lite` | `GEMINI_API_KEY` / `NEO_AI_API_KEY` |
 | `crowllm` | `https://crowllm.com/v1` | `glm-5.3-flash:free` | `CROWLLM_API_KEY` / `NEO_AI_API_KEY` |
 | `groq` | `https://api.groq.com/openai/v1` | `openai/gpt-oss-120b` | `GROQ_API_KEY` / `NEO_AI_API_KEY` |
+| `openrouter` | `https://openrouter.ai/api/v1` | `prime-intellect/intellect-4:free` | `OPENROUTER_API_KEY` / `NEO_AI_API_KEY` |
 
 Retired Gemini models (e.g. `gemini-2.0-flash`) saved in an old config are migrated transparently to the provider's current default model on load.
 
@@ -282,4 +283,5 @@ Ported the useful ideas from the `enhancing-neo-intelligence-architecture` zip i
 - **Strict verification + recovery (`verification.js`):** `verifyActionOutcome` checks each navigate/search/openResult/click/back/forward/read against real before/after URL, title, results, DOM change or content (including CAPTCHA detection); `verifyGoalAchievement` flags unrecovered failures, results left un-opened, and incomplete/empty actionable goals. Failed `openResult` steps recover by navigating directly to the saved result URL (`recoveryAttempts`, `recovered`).
 - **Response metadata (backwards compatible):** `/api/run` still returns the existing shape; results now also carry optional `verification`, `recoveryAttempts`, `followUp`, `intent`, `pageAnswer`, `clarification` and `recovered`, and timeline `result` events include verification `{ passed, summary }`.
 - **Groq provider (`providers/groq.js`):** OpenAI-compatible adapter for `openai/gpt-oss-120b` (`max_completion_tokens`, `reasoning_effort`, native tools, JSON-mode retry); key lives only in gitignored `neo-ai-config.json` under `apiKeys.groq`. Tool-call history is normalized before replay; mic send-race in the UI is fixed.
+- **OpenRouter provider (`providers/openrouter.js`):** OpenAI-compatible adapter for `https://openrouter.ai/api/v1` with fast tool-capable free model `prime-intellect/intellect-4:free` as the default (native tools, `tool_choice`, JSON mode with plain-text retry, `429`/`Retry-After` backoff, `/key` + `/models` connection test); key lives only in gitignored `neo-ai-config.json` under `apiKeys.openrouter`. Never returned by the config API. Avoid `openrouter/free` as the default: its random per-request routing sometimes picks models that ask questions, skip tool calls or stall for 30–90s, leaving browser tasks stuck on "Running".
 - **Tests:** `npm test` runs `test_neo_intelligence.js` too — 19 checks covering context persistence/isolation, resolver + clarifications, strict verification/recovery, extractive page answers, and full engine flows with fake browser/model (follow-ups, count/site modifications, compare, saved-link recovery, unrecovered failure, grounded/no-live-page Q&A) with zero model calls on deterministic paths.

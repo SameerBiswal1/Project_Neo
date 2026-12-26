@@ -1516,13 +1516,17 @@ const previewReloadAt = new WeakMap();
 function previewTargetPage() {
   if (!session) return null;
   try { resolveAppPage(); } catch { /* ignore */ }
-  const pages = session.context.pages();
-  if (previewSelectedPage && !previewSelectedPage.isClosed() && pages.includes(previewSelectedPage) && !isAppPage(previewSelectedPage)) {
+  const pages = taskTabPages();
+  if (previewSelectedPage && !previewSelectedPage.isClosed() && pages.includes(previewSelectedPage)) {
     return previewSelectedPage;
   }
   previewSelectedPage = null;
-  const page = session.page;
-  return page && !page.isClosed() && !isAppPage(page) ? page : null;
+  if (session.page && !session.page.isClosed() && pages.includes(session.page) && !isAppPage(session.page)) {
+    return session.page;
+  }
+  // If the tracked tab was closed while other task tabs remain, preview one of
+  // them instead of leaving the panel on the closed tab's last frame.
+  return pages[0] || null;
 }
 
 function taskTabPages() {
@@ -1595,15 +1599,25 @@ async function takePreviewScreenshot(index) {
   };
 }
 
-async function bindScreencastTo(page, onFrame, quality = 55) {
+async function bindScreencastTo(page, onFrame, quality = 55, onPageClosed = null) {
   if (!page || page.isClosed()) return null;
   const context = page.context();
   const cdp = await context.newCDPSession(page);
   let ok = false;
+  const stream = { page, cdp, onFrame, quality, onPageClosed };
   cdp.on('Page.screencastFrame', async ({ data, sessionId }) => {
     try { await cdp.send('Page.screencastFrameAck', { sessionId }); } catch { /* ignore */ }
-    if (ok && typeof onFrame === 'function') {
-      try { onFrame({ data, url: safeUrl(page), ts: Date.now() }); } catch { /* listener errors never break streaming */ }
+    if (ok && typeof stream.onFrame === 'function') {
+      try { stream.onFrame({ data, url: safeUrl(page), ts: Date.now() }); } catch { /* listener errors never break streaming */ }
+    }
+  });
+  // If the user (or a task) closes the previewed tab, drop the dead stream and
+  // tell the server right away so the UI clears its last frame.
+  page.once('close', () => {
+    if (screencast !== stream) return;
+    stopPreview().catch(() => {});
+    if (typeof stream.onPageClosed === 'function') {
+      try { stream.onPageClosed(); } catch { /* cleanup callbacks never break close */ }
     }
   });
   await cdp.send('Page.startScreencast', {
@@ -1614,26 +1628,30 @@ async function bindScreencastTo(page, onFrame, quality = 55) {
     everyNthFrame: 1,
   }).catch(() => {});
   ok = true;
-  return { page, cdp, onFrame, quality };
+  return stream;
 }
 
 // Start (or reuse) the live screencast of the current task tab.
-async function startPreview(onFrame, { quality = 55 } = {}) {
+async function startPreview(onFrame, { quality = 55, onPageClosed = null } = {}) {
   if (!session) return false;
   try { resolveAppPage(); } catch { /* ignore */ }
   // Only stream an existing task tab — do not spawn one just for preview.
   const page = previewTargetPage();
-  if (!page || page.isClosed() || isAppPage(page)) return false; // never stream the chat UI
+  if (!page || page.isClosed() || isAppPage(page)) {
+    await stopPreview();
+    return false; // never stream the chat UI
+  }
 
   // Reuse an existing stream if it is already bound to this same page.
   if (screencast && screencast.page === page && !screencast.page.isClosed()) {
     screencast.onFrame = onFrame;
+    screencast.onPageClosed = onPageClosed;
     return true;
   }
 
   await stopPreview();
   try {
-    screencast = await bindScreencastTo(page, onFrame, quality);
+    screencast = await bindScreencastTo(page, onFrame, quality, onPageClosed);
     if (!screencast) return false;
     // If the task tab is swapped later (link opens a tab, tab switch), rebind.
     const generation = screencast;
@@ -1658,20 +1676,23 @@ async function startPreview(onFrame, { quality = 55 } = {}) {
 // Rebind the live screencast to the currently selected preview tab now
 // (used on tab selection instead of waiting for the 1.5s rebind interval).
 async function rebindScreencastNow() {
-  if (!screencast || screencast.page?.isClosed()) return;
+  if (!screencast) return;
   const generation = screencast;
   const active = previewTargetPage();
   if (!active || active.isClosed() || screencast.page === active || isAppPage(active)) return;
   const onFrameRef = screencast.onFrame;
-  const next = await bindScreencastTo(active, onFrameRef, screencast.quality).catch(() => null);
+  const onPageClosed = screencast.onPageClosed;
+  const next = await bindScreencastTo(active, onFrameRef, screencast.quality, onPageClosed).catch(() => null);
   if (!next || screencast !== generation) {
     if (next) next.cdp?.detach().catch(() => {});
     return;
   }
   const timer = screencast.rebind;
-  screencast.cdp?.send('Page.stopScreencast').catch(() => {});
+  const previousCdp = screencast.cdp;
   screencast = next;
   screencast.rebind = timer;
+  try { await previousCdp?.send('Page.stopScreencast'); } catch { /* ignore */ }
+  try { await previousCdp?.detach(); } catch { /* ignore */ }
 }
 
 async function stopPreview() {
@@ -1684,7 +1705,7 @@ async function stopPreview() {
 }
 
 function isPreviewActive() {
-  return Boolean(screencast);
+  return Boolean(screencast && screencast.page && !screencast.page.isClosed());
 }
 
 module.exports = {

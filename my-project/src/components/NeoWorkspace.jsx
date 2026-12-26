@@ -264,6 +264,7 @@ export function ModeSelector({ value, onChange, disabled }) {
   return (
     <div
       className="relative shrink-0"
+      data-composer-ignore
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
       }}
@@ -313,12 +314,12 @@ export function ModeSelector({ value, onChange, disabled }) {
           setActiveIndex(selectedIndex)
           setOpen(true)
         }}
-        className="inline-flex h-11 shrink-0 items-center gap-1 rounded-lg bg-transparent px-2.5 text-[14px] font-medium text-ink outline-none transition-colors hover:bg-card focus-visible:bg-card disabled:opacity-40 sm:h-9"
+        className="neo-btn neo-btn-ghost neo-btn-xs shrink-0 px-2 text-[12px] text-muted"
       >
         <span>{MODE_LABELS[value] || value}</span>
         <WorkspaceIcon
           name="chevronDown"
-          size={14}
+          size={12}
         />
       </button>
 
@@ -332,7 +333,7 @@ export function ModeSelector({ value, onChange, disabled }) {
           <div
             role="listbox"
             aria-label="Execution mode"
-            className="absolute bottom-full left-0 z-20 mb-2 w-40 rounded-xl border border-line bg-card p-1.5 shadow-card"
+            className="absolute bottom-full left-0 z-20 mb-1.5 w-40 rounded-xl border border-line bg-card p-1 shadow-card"
           >
             {MODE_OPTIONS.map((option, index) => {
               const selected = option.value === value
@@ -347,14 +348,14 @@ export function ModeSelector({ value, onChange, disabled }) {
                   aria-selected={selected}
                   tabIndex={-1}
                   onClick={() => selectMode(option.value)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition-colors ${
                     selected
-                      ? 'bg-selected font-semibold text-selected-ink'
+                      ? 'bg-selected font-medium text-selected-ink'
                       : 'text-ink hover:bg-selected'
                   }`}
                 >
                   <span>{option.label}</span>
-                  {selected && <WorkspaceIcon name="check" size={15} />}
+                  {selected && <WorkspaceIcon name="check" size={14} />}
                 </button>
               )
             })}
@@ -367,12 +368,12 @@ export function ModeSelector({ value, onChange, disabled }) {
 
 
 const LIGHT_SCREEN_THEMES = [
-  { value: 'light', label: 'Light', hint: 'Blue & white' },
+  { value: 'light', label: 'Light', hint: 'Cool gray & charcoal' },
   { value: 'washi', label: 'Washi paper', hint: 'Warm cream · Original' },
 ]
 
 const DARK_SCREEN_THEMES = [
-  { value: 'dark', label: 'Dark', hint: 'Midnight blue' },
+  { value: 'dark', label: 'Dark', hint: 'Graphite' },
   { value: 'moonlit', label: 'Moonlit indigo', hint: 'Night illustration · Original' },
 ]
 
@@ -381,7 +382,7 @@ const SYSTEM_THEMES = [
 ]
 
 const RESOLVED_THEME_NAMES = {
-  light: 'light',
+  light: 'cool gray',
   washi: 'washi paper',
   dark: 'dark',
   moonlit: 'moonlit indigo',
@@ -432,7 +433,7 @@ function SettingSection({ title, description, children }) {
   return (
     <section className="rounded-xl border border-line bg-card px-4 py-1 sm:px-5">
       <header className="border-b border-line py-3">
-        <h3 className="text-[13px] font-semibold uppercase tracking-wider text-muted">
+        <h3 className="neo-section-label">
           {title}
         </h3>
         {description && (
@@ -541,7 +542,7 @@ export function ProviderSettings({
           <button
             type="button"
             onClick={() => onSave()}
-            className="rounded-lg bg-action px-3.5 py-1.5 text-[12.5px] font-semibold text-on-accent hover:bg-action-hover"
+            className="neo-btn neo-btn-primary neo-btn-sm font-semibold"
           >
             Save
           </button>
@@ -549,7 +550,7 @@ export function ProviderSettings({
             type="button"
             onClick={() => onTest()}
             disabled={testing}
-            className="rounded-lg border border-line-strong px-3.5 py-1.5 text-[12.5px] font-medium text-ink hover:bg-selected disabled:opacity-50"
+            className="neo-btn neo-btn-secondary neo-btn-sm"
           >
             {testing ? 'Testing…' : 'Test connection'}
           </button>
@@ -557,7 +558,7 @@ export function ProviderSettings({
             <button
               type="button"
               onClick={() => onSave({ clearApiKey: true })}
-              className="rounded-lg px-2 py-1.5 text-[12.5px] text-muted hover:text-danger"
+              className="neo-btn neo-btn-ghost-danger neo-btn-sm"
             >
               Clear saved key
             </button>
@@ -631,14 +632,14 @@ export function SettingsDialog({
     >
       <div className="flex max-h-[85vh] flex-col">
         <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
-          <h2 id="neo-settings-title" className="text-[16px] font-semibold text-ink">
+          <h2 id="neo-settings-title" className="text-[15px] font-semibold text-ink">
             Settings
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="rounded-lg p-2 text-muted hover:bg-selected hover:text-ink"
+            className="neo-btn neo-btn-ghost neo-btn-icon"
           >
             <span aria-hidden="true" className="block text-[18px] leading-none">
               ×
@@ -655,7 +656,7 @@ export function SettingsDialog({
               <legend className="sr-only">Theme</legend>
               <p
                 id="neo-light-screen-themes"
-                className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted"
+                className="neo-section-label mb-2"
               >
                 Light screen choices
               </p>
@@ -676,7 +677,7 @@ export function SettingsDialog({
               <div className="mt-3 border-t border-line pt-3">
                 <p
                   id="neo-dark-screen-themes"
-                  className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted"
+                  className="neo-section-label mb-2"
                 >
                   Dark screen choices
                 </p>
@@ -698,7 +699,7 @@ export function SettingsDialog({
               <div className="mt-3 border-t border-line pt-3">
                 <p
                   id="neo-system-theme"
-                  className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted"
+                  className="neo-section-label mb-2"
                 >
                   Automatic
                 </p>
@@ -750,7 +751,7 @@ export function SettingsDialog({
               <button
                 type="button"
                 onClick={onResetLayout}
-                className="rounded-lg border border-line-strong px-3 py-1.5 text-[12.5px] font-medium text-ink hover:bg-selected"
+                className="neo-btn neo-btn-secondary neo-btn-sm"
               >
                 Reset
               </button>
@@ -805,7 +806,7 @@ export function SettingsDialog({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg bg-action px-4 py-2 text-[13px] font-semibold text-on-accent hover:bg-action-hover"
+            className="neo-btn neo-btn-primary font-semibold"
           >
             Done
           </button>
@@ -879,7 +880,7 @@ export function ConfirmDeleteChat({
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-lg border border-line px-3.5 py-2 text-[13px] font-semibold text-ink hover:bg-selected"
+            className="neo-btn neo-btn-secondary"
           >
             Keep chat
           </button>
@@ -887,7 +888,7 @@ export function ConfirmDeleteChat({
             ref={confirmRef}
             type="button"
             onClick={onConfirm}
-            className="rounded-lg bg-danger px-3.5 py-2 text-[13px] font-semibold text-on-accent hover:opacity-90"
+            className="neo-btn neo-btn-danger font-semibold"
           >
             Delete chat
           </button>
@@ -977,13 +978,13 @@ export function TaskHistory({
       <div className="flex max-h-[80vh] flex-col">
         <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
           <div>
-            <h2 id="neo-history-title" className="text-[16px] font-semibold">Task history</h2>
+            <h2 id="neo-history-title" className="text-[15px] font-semibold">Task history</h2>
             <p className="text-[13px] text-muted">Recent commands recorded by the Neo server.</p>
           </div>
 
           <button
             type="button"
-            className="rounded-lg p-2 text-muted hover:bg-selected hover:text-ink"
+            className="neo-btn neo-btn-ghost neo-btn-icon"
             onClick={onClose}
             aria-label="Close task history"
           >
@@ -1034,7 +1035,7 @@ export function TaskHistory({
                     onReuse(task.command, task.mode)
                     onClose()
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-card px-2.5 py-1 font-medium text-ink hover:bg-selected disabled:opacity-40"
+                  className="neo-btn neo-btn-secondary neo-btn-sm"
                 >
                   Use command
                   <WorkspaceIcon name="arrow" size={13} />

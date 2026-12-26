@@ -1,0 +1,17 @@
+
+> my-project@0.0.0 dev
+> vite
+
+[31merror when starting dev server:
+  Plugin: [35mvite:command-lock[31m
+  Error: Found another Vite dev process for this project at http://localhost:5173/ (PID 16972).
+  Pass --bypass-lock to bypass this check.
+      at scanCommandLocks (file:///C:/Project_Neo/my-project/node_modules/vite/dist/node/cli.js:751:9)
+      at async Object.publish (file:///C:/Project_Neo/my-project/node_modules/vite/dist/node/cli.js:818:4)
+      at async BasicMinimalPluginContext.configureServer (file:///C:/Project_Neo/my-project/node_modules/vite/dist/node/cli.js:862:3)
+      at async applyMiddlewares (file:///C:/Project_Neo/my-project/node_modules/vite/dist/node/chunks/node.js:26380:84)
+      at async _createServer (file:///C:/Project_Neo/my-project/node_modules/vite/dist/node/chunks/node.js:26292:3)
+      at async CAC.<anonymous> (file:///C:/Project_Neo/my-project/node_modules/vite/dist/node/cli.js:975:18) {
+    plugin: 'vite:command-lock',
+    hook: 'configureServer'
+  }[39m

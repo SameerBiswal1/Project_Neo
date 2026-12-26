@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  html,body{margin:0}
+  .neo-main{position:relative}
+  .chat-scene{
+    --scene-art: url('./washi-scene-night.webp');
+    --scene-row: calc(100% / 1399);
+    background-image: linear-gradient(
+      to bottom,
+      #0a1528 0,
+      #273d5d calc(137 * var(--scene-row)),
+      #354c70 calc(250 * var(--scene-row)),
+      #435d86 calc(100% - 440 * var(--scene-row)),
+      #596f92 calc(100% - 334 * var(--scene-row)),
+      #5a7195 100%
+    );
+    position:relative;isolation:isolate;
+    width:100vw;height:893px;
+  }
+  .chat-scene::before,.chat-scene::after{
+    content:'';position:absolute;z-index:-1;left:0;right:0;pointer-events:none;
+    background-image:var(--scene-art);background-position:center;
+    background-size:cover;background-repeat:no-repeat;
+  }
+  .chat-scene::before{top:0;aspect-ratio:1399/250;max-height:45%;background-position:center top;
+    mask-image:linear-gradient(to bottom,#000 55%,transparent)}
+  .chat-scene::after{bottom:0;aspect-ratio:1399/440;max-height:100%;background-position:center bottom;
+    mask-image:linear-gradient(to bottom,transparent,#000 24.1%)}
+</style>
+<div class="neo-main" style="width:1920px">
+  <div class="chat-scene"></div>
+</div>

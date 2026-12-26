@@ -1,42 +1,45 @@
 @import "tailwindcss";
 
-/* Default light theme: cool white surfaces and clear blue accents.
-   Washi paper stays available as its own light palette under
-   [data-theme='washi']. Midnight blue is the default dark palette under
+/* Default light theme: cool gray rails, a near-white canvas, white cards and
+   charcoal accents. Washi paper stays available as its own light palette under
+   [data-theme='washi']. graphite dark is the default dark palette under
    [data-theme='dark']; Moonlit indigo remains selectable under
    [data-theme='moonlit']. */
 @theme static {
   /* Surfaces */
-  --color-canvas: #f7f9fc;       /* cool daylight: page and chat background */
-  --color-panel: #f4f6fb;        /* blue-tinted rail and top bar */
-  --color-card: #ffffff;         /* clean white: cards, inputs, popovers */
-  --color-line: #d5deeb;         /* cool hairline dividers */
-  --color-line-strong: rgb(23 42 77 / 0.28);
-  --color-sumi: #14233a;         /* deep navy: frame line, scrims */
+  --color-canvas: #f6f6f8;       /* near-white: main page and chat background */
+  --color-panel: #dcdee6;        /* cool gray: side rails */
+  --color-panel-raised: #dcdee6; /* live browser panel (same as rails in light) */
+  --color-header: #f6f6f8;       /* main top bar matches the canvas */
+  --color-card: #ffffff;         /* crisp white: cards, inputs, popovers */
+  --color-line: #c7cad4;         /* neutral hairline dividers */
+  --color-line-strong: rgb(24 27 36 / 0.34);
+  --color-sumi: #14161b;         /* near-black: frame line, scrims */
 
   /* Text */
-  --color-ink: #17253a;
-  --color-muted: #5d6c82;
+  --color-ink: #181a20;
+  --color-muted: #5e6370;
+  --color-sidebar-label: #6b7280;
   --color-on-accent: #ffffff;
 
   /* Brand and interaction */
-  --color-cta: #1a73e8;          /* clear blue: New Task */
-  --color-cta-hover: #1663cf;
-  --color-bubble: #1659ad;       /* royal blue: the user's messages */
-  --color-selected: #e2edfd;     /* pale sky: active item, hover */
-  --color-selected-ink: #0f57b0; /* deep blue: active item's title */
-  --color-active: #dbeafe;       /* active chat row */
-  --color-active-line: #b9d6fa;
-  --color-link-tint: #edf4ff;    /* visited page chips */
-  --color-action: #1d6fe5;       /* bright blue: send, avatar, focus */
-  --color-action-hover: #175fca;
-  --color-link: #1762c4;         /* inline links and active page URLs */
+  --color-cta: #202229;          /* charcoal: New Task */
+  --color-cta-hover: #2f323b;
+  --color-bubble: #22242b;       /* charcoal: the user's messages */
+  --color-selected: #e9ebf1;     /* pale gray: active item, hover */
+  --color-selected-ink: #17191f; /* near-black: active item's title */
+  --color-active: #e9ebf1;       /* active chat row */
+  --color-active-line: #c4c7d1;
+  --color-link-tint: #eef0f4;    /* visited page chips */
+  --color-action: #202229;       /* charcoal: send, avatar, focus */
+  --color-action-hover: #2f323b;
+  --color-link: #2d313c;         /* inline links and active page URLs */
 
   /* Status. */
   --color-success: #2f9b68;
   --color-success-ink: #176b48;
-  --color-running: #e5ecf7;
-  --color-running-ink: #42536b;
+  --color-running: #e7e8ee;
+  --color-running-ink: #444956;
   --color-warning: #e0a12b;
   --color-warning-ink: #805407;
   --color-warning-tint: #fff4d9;
@@ -44,23 +47,28 @@
   --color-danger-tint: #fdecea;
 
   /* Illustration palette: chat backdrop only */
-  --color-scene-sky: #cfe0f6;
-  --color-scene-snow: #f6f9fd;
-  --color-scene-pine: #3f6e9f;
-  --color-scene-umber: #315982;
+  --color-scene-sky: #c9ccd8;
+  --color-scene-snow: #f6f6f8;
+  --color-scene-pine: #4a5060;
+  --color-scene-umber: #3a3f4c;
 
-  --shadow-card: 0 1px 2px rgb(18 40 78 / 0.07), 0 6px 16px rgb(18 40 78 / 0.07);
+  --shadow-card: 0 1px 2px rgb(20 23 32 / 0.06), 0 6px 16px rgb(20 23 32 / 0.07);
 
-  /* One sans-serif typeface for the entire app. */
-  --font-sans: sans-serif;
-  --font-serif: sans-serif;
-  --font-mono: sans-serif;
+  /* Inter for all UI and prose; JetBrains Mono is reserved for technical logs,
+     step counters and raw URLs (see .neo-mono below). */
+  --font-sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-serif: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 @layer base {
   :root {
     color-scheme: light;
     --paper-grain: none;
+    --send-bg: #eef0f4;
+    --send-bg-hover: #e2e6ed;
+    --send-ink: #181a20;
+    --send-border: rgb(24 27 36 / 0.18);
   }
 
   /* Ukiyo-e / washi paper light palette. */
@@ -68,6 +76,8 @@
     color-scheme: light;
     --color-canvas: #f5efe0;
     --color-panel: #efe7d4;
+    --color-panel-raised: #efe7d4;
+    --color-header: #efe7d4;
     --color-card: #f8f3e6;
     --color-line: #c9bea8;
     --color-line-strong: rgb(43 38 35 / 0.3);
@@ -75,6 +85,7 @@
 
     --color-ink: #1f1b18;
     --color-muted: #6e655d;
+    --color-sidebar-label: #6e655d;
     --color-on-accent: #f7f2e7;
 
     --color-cta: #c95a42;
@@ -106,53 +117,65 @@
 
     --shadow-card: 0 1px 2px rgb(43 38 35 / 0.08), 0 4px 14px rgb(43 38 35 / 0.06);
     --paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.17 0 0 0 0 0.15 0 0 0 0 0.14 0 0 0 0.09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    --send-bg: #f8f3e6;
+    --send-bg-hover: #efe7d4;
+    --send-ink: #1f1b18;
+    --send-border: rgb(43 38 35 / 0.26);
   }
 
-  /* Midnight blue dark theme: deep navy surfaces, slate cards and clear blue
-     accents. Plain backdrop with no illustration or paper grain. */
+  /* Graphite dark theme: cool charcoal surfaces from the NEO dark palette
+     (#111216 canvas, #17181D sidebar, #1C1E24 panel, #22242B cards,
+     #30323A borders) with soft off-white text. Plain backdrop, no paper. */
   :root[data-theme='dark'] {
     color-scheme: dark;
-    --color-canvas: #0c131c;
-    --color-panel: #111a24;
-    --color-card: #1a2430;
-    --color-line: #2a3644;
-    --color-line-strong: rgb(226 236 249 / 0.24);
-    --color-sumi: #070c13;
+    --color-canvas: #111216;
+    --color-panel: #17181d;
+    --color-panel-raised: #1c1e24;
+    --color-header: #111216;
+    --color-card: #22242b;
+    --color-line: #30323a;
+    --color-line-strong: rgb(243 244 246 / 0.22);
+    --color-sumi: #06070a;
 
-    --color-ink: #eef3f9;
-    --color-muted: #93a1b3;
+    --color-ink: #f3f4f6;
+    --color-muted: #9699a5;
+    --color-sidebar-label: #9699a5;
     --color-on-accent: #ffffff;
 
-    --color-cta: #2f7df6;
-    --color-cta-hover: #246bd8;
-    --color-bubble: #1d5cae;
-    --color-selected: #243548;
-    --color-selected-ink: #eef3f9;
-    --color-active: #25374b;
-    --color-active-line: #3a4e65;
-    --color-link-tint: #1a2838;
-    --color-action: #2f80ed;
-    --color-action-hover: #256fd8;
-    --color-link: #7db4ff;
+    --color-cta: #23262e;
+    --color-cta-hover: #2f3340;
+    --color-bubble: #22242b;
+    --color-selected: #262932;
+    --color-selected-ink: #f3f4f6;
+    --color-active: #22242b;
+    --color-active-line: #30323a;
+    --color-link-tint: #1c1e24;
+    --color-action: #3a3e49;
+    --color-action-hover: #484d5b;
+    --color-link: #cbd0dc;
 
-    --color-success: #63b189;
-    --color-success-ink: #a3d9bb;
-    --color-running: #223041;
-    --color-running-ink: #b8c5d6;
-    --color-warning: #e0b062;
-    --color-warning-ink: #f0cf95;
-    --color-warning-tint: #3a2f1c;
-    --color-danger: #e07a63;
-    --color-danger-tint: #3a211b;
+    --color-success: #5fb98a;
+    --color-success-ink: #a5dcbe;
+    --color-running: #262933;
+    --color-running-ink: #c3c7d2;
+    --color-warning: #d9b05e;
+    --color-warning-ink: #efd095;
+    --color-warning-tint: #352d18;
+    --color-danger: #e0735d;
+    --color-danger-tint: #371f1b;
 
-    --color-scene-sky: #16283a;
-    --color-scene-snow: #a9bccd;
-    --color-scene-pine: #293c4a;
-    --color-scene-umber: #2c3947;
+    --color-scene-sky: #17181d;
+    --color-scene-snow: #c9ccd5;
+    --color-scene-pine: #24262e;
+    --color-scene-umber: #2a2d36;
 
-    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 14px rgb(0 0 0 / 0.25);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.45), 0 6px 18px rgb(0 0 0 / 0.35);
 
     --paper-grain: none;
+    --send-bg: #eef0f4;
+    --send-bg-hover: #ffffff;
+    --send-ink: #14161b;
+    --send-border: rgb(255 255 255 / 0.18);
   }
 
   /* Moonlit indigo night theme: the original dark palette with warm cream
@@ -161,6 +184,8 @@
     color-scheme: dark;
     --color-canvas: #101a24;
     --color-panel: #151924;
+    --color-panel-raised: #151924;
+    --color-header: #151924;
     --color-card: #1a242e;
     --color-line: #2b3747;
     --color-line-strong: rgb(224 235 247 / 0.26);
@@ -168,6 +193,7 @@
 
     --color-ink: #e8eef5;
     --color-muted: #96a3b3;
+    --color-sidebar-label: #96a3b3;
     --color-on-accent: #f7f2e7;
 
     --color-cta: #bd452f;
@@ -200,11 +226,30 @@
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 14px rgb(0 0 0 / 0.25);
 
     --paper-grain: none;
+    --send-bg: #e6edf5;
+    --send-bg-hover: #ffffff;
+    --send-ink: #101a24;
+    --send-border: rgb(224 235 247 / 0.24);
+  }
+
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
   body {
     background: var(--color-panel);
     color: var(--color-ink);
+    font-size: 13px;
+    line-height: 1.5;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.015em;
   }
 
   :focus-visible {
@@ -217,8 +262,181 @@
   }
 }
 
+@layer components {
+  /* Shared button system: charcoal primary, outlined secondary and
+     transparent ghost. Raycast-style compact geometry: one 36px primary height
+     (32px compact, 28px inline micro controls), one 8px corner radius and tight
+     13px labels. The pale square send key keeps its 10px radius. */
+  .neo-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    height: 2.25rem;
+    padding: 0 0.75rem;
+    border: 1px solid transparent;
+    border-radius: 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    letter-spacing: -0.005em;
+    line-height: 1;
+    white-space: nowrap;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease,
+      box-shadow 140ms ease,
+      filter 140ms ease,
+      opacity 140ms ease;
+  }
+
+  .neo-btn:disabled {
+    opacity: 0.45;
+  }
+
+  .neo-btn-primary {
+    border-color: color-mix(in srgb, var(--color-action) 74%, var(--color-sumi));
+    background: var(--color-action);
+    color: var(--color-on-accent);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  }
+
+  .neo-btn-primary:hover:not(:disabled) {
+    background: var(--color-action-hover);
+  }
+
+  .neo-btn-secondary {
+    border-color: var(--color-line-strong);
+    background: var(--color-card);
+    color: var(--color-ink);
+    box-shadow: 0 1px 1px color-mix(in srgb, var(--color-sumi) 7%, transparent);
+  }
+
+  .neo-btn-secondary:hover:not(:disabled) {
+    background: var(--color-selected);
+  }
+
+  .neo-btn-ghost {
+    background: transparent;
+    color: var(--color-muted);
+  }
+
+  .neo-btn-ghost:hover:not(:disabled) {
+    background: var(--color-selected);
+    color: var(--color-ink);
+  }
+
+  .neo-btn-ghost.is-active,
+  .neo-btn-ghost.is-active:hover:not(:disabled) {
+    background: var(--color-action);
+    color: var(--color-on-accent);
+  }
+
+  .neo-btn-ghost.is-active:hover:not(:disabled) {
+    background: var(--color-action-hover);
+  }
+
+  .neo-btn-ghost-danger {
+    background: transparent;
+    color: var(--color-muted);
+  }
+
+  .neo-btn-ghost-danger:hover:not(:disabled) {
+    background: var(--color-danger-tint);
+    color: var(--color-danger);
+  }
+
+  .neo-btn-danger {
+    border-color: color-mix(in srgb, var(--color-danger) 74%, var(--color-sumi));
+    background: var(--color-danger);
+    color: var(--color-on-accent);
+  }
+
+  .neo-btn-danger:hover:not(:disabled) {
+    filter: brightness(1.07);
+  }
+
+  .neo-btn-sm {
+    height: 2rem;
+    gap: 0.3rem;
+    padding: 0 0.5625rem;
+    font-size: 0.75rem;
+    border-radius: 0.5rem;
+  }
+
+  .neo-btn-xs {
+    height: 1.75rem;
+    gap: 0.3rem;
+    padding: 0 0.5rem;
+    font-size: 0.75rem;
+    border-radius: 0.4375rem;
+  }
+
+  .neo-btn-icon,
+  .neo-btn-square {
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+  }
+
+  .neo-btn-icon.neo-btn-sm {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .neo-btn-icon.neo-btn-xs {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+
+  /* Send task: the pale rounded-square key with a dark arrow. */
+  .neo-btn-send {
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    border-color: var(--send-border);
+    border-radius: 0.625rem;
+    background: var(--send-bg);
+    color: var(--send-ink);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.5),
+      0 1px 2px rgb(0 0 0 / 0.1);
+  }
+
+  .neo-btn-send:hover:not(:disabled) {
+    background: var(--send-bg-hover);
+  }
+
+  /* Quiet uppercase section labels for panels and dialogs: 11px SemiBold with
+     wider tracking so uppercase letters do not crowd together. */
+  .neo-section-label {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  /* JetBrains Mono is reserved strictly for technical logs, step counters and
+     raw URLs: 12px Regular with tabular numerals and ligatures off. */
+  .neo-mono {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 400;
+    line-height: 1.5;
+    font-variant-ligatures: none;
+    font-feature-settings: 'tnum';
+  }
+}
+
 .paper-grain {
   background-image: var(--paper-grain);
+}
+
+/* Full-bleed shell in every theme: side panels meet the canvas directly, with
+   no outer mat around the shell. */
+.neo-shell {
+  padding: 0;
 }
 
 /* The mockup's ink frame: a fine sumi line with notched corners, drawn over the
@@ -348,7 +566,7 @@
 
 /* Chat backdrop: the washi and moonlit themes use artwork twice, clouds along
    the top and the landscape along the bottom, so it holds together at any
-   height. The default light and midnight blue dark themes stay clean. */
+   height. The default light and graphite dark themes stay clean. */
 .neo-main {
   container-type: inline-size;
 }
@@ -404,13 +622,20 @@
 :root[data-theme='moonlit'] .chat-scene {
   --scene-art: url('./assets/washi-scene-night.webp');
   --scene-row: calc(100cqw / 1399);
+  /* The night-sky stops are aligned to artwork rows (row = 100cqw / 1399), but
+     the scene can be shorter than 690 rows (both side panels closed wide
+     column), which would make row-aligned stops collide into a hard step.
+     The lower segment is therefore a row-fraction cross-fade over the space
+     remaining after the sky band, so stops are strictly increasing at every
+     width and the gradient never shows a seam. */
   background-image: linear-gradient(
     to bottom,
     #0a1528 0,
     #273d5d calc(137 * var(--scene-row)),
     #354c70 calc(250 * var(--scene-row)),
-    #435d86 calc(100% - 440 * var(--scene-row)),
-    #596f92 calc(100% - 334 * var(--scene-row)),
+    #354c70 calc(35% + 162.5 * var(--scene-row)),
+    #435d86 calc(50% + 125 * var(--scene-row)),
+    #596f92 calc(75% + 62.5 * var(--scene-row)),
     #5a7195 100%
   );
 }
@@ -420,9 +645,10 @@
   mask-image: linear-gradient(to bottom, transparent, #000 24.1%);
 }
 
-/* Use the sans-serif font everywhere, including code and technical logs. */
+/* Inter for every UI surface and all prose. JetBrains Mono is applied only via
+   .neo-mono so it stays restricted to logs, counters and raw URLs. */
 :root {
-  font-family: sans-serif;
+  font-family: var(--font-sans);
 }
 
 html,
@@ -430,12 +656,17 @@ body,
 button,
 input,
 select,
-textarea,
+textarea {
+  font-family: var(--font-sans);
+}
+
 code,
 kbd,
 pre,
 samp {
-  font-family: sans-serif;
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-feature-settings: 'tnum';
 }
 
 /* Click affordance.
@@ -478,9 +709,9 @@ input:disabled,
    jump on the first keystroke. */
 #neo-command {
   field-sizing: content;
-  min-height: 1.5rem;
+  min-height: 1.55rem;
   max-height: 9.5rem;
-  line-height: 1.5rem;
+  line-height: 1.55;
 }
 
 /* Focus is shown on the bar's border, so the textarea itself keeps no outline.
@@ -528,12 +759,10 @@ textarea,
   background-clip: content-box;
 }
 
-/* Chat history shares one rail with the top controls: 16px left inset for
-   row boxes and labels, and an 8px scrollbar gutter plus 8px right padding so
-   row boxes end at the same right edge as New Task and Search whether or not
-   the list is scrolling. */
+/* Chat history aligns with the top block: 8px outer inset and a stable
+   scrollbar gutter so the rows keep the same width while scrolling. */
 .neo-chat-list {
-  padding-left: 16px;
+  padding-left: 8px;
   padding-right: 8px;
   scrollbar-width: auto;
   scrollbar-color: auto;

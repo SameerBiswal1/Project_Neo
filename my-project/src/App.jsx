@@ -20,6 +20,7 @@ const DEFAULT_PROVIDERS = [
   { id: 'gemini', label: 'Google Gemini', defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta', defaultModel: 'gemini-3.1-flash-lite', requiresApiKey: true },
   { id: 'crowllm', label: 'CrowLLM (GLM 5.3 Flash free)', defaultBaseUrl: 'https://crowllm.com/v1', defaultModel: 'glm-5.3-flash:free', defaultFallbackModels: ['glm-4.7-flash:free'], requiresApiKey: true },
   { id: 'groq', label: 'Groq (GPT-OSS 120B)', defaultBaseUrl: 'https://api.groq.com/openai/v1', defaultModel: 'openai/gpt-oss-120b', requiresApiKey: true },
+  { id: 'openrouter', label: 'OpenRouter (Free Models)', defaultBaseUrl: 'https://openrouter.ai/api/v1', defaultModel: 'prime-intellect/intellect-4:free', requiresApiKey: true },
 ]
 
 const ICONS = {
@@ -320,6 +321,7 @@ function chatGroup(chat) {
 
 function MessageRow({ message, controls = null }) {
   const [copied, setCopied] = useState(false)
+  const [answerCopied, setAnswerCopied] = useState(false)
 
   async function copyText() {
     if (await copyToClipboard(message.text)) {
@@ -328,10 +330,17 @@ function MessageRow({ message, controls = null }) {
     }
   }
 
+  async function copyAnswer() {
+    if (await copyToClipboard(message.answer || '')) {
+      setAnswerCopied(true)
+      window.setTimeout(() => setAnswerCopied(false), 1600)
+    }
+  }
+
   if (message.role === 'user') {
     return (
-      <div className="group flex flex-col items-end gap-1.5">
-        <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-bubble px-5 py-3 text-[16px] leading-6 text-on-accent shadow-card">
+      <div className="group flex flex-col items-end gap-1">
+        <div className="max-w-[82%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-line/70 bg-selected px-4 py-2.5 text-[16px] leading-[1.55] text-ink">
           {message.text}
         </div>
         <button
@@ -339,7 +348,7 @@ function MessageRow({ message, controls = null }) {
           onClick={copyText}
           aria-label="Copy command"
           title="Copy command"
-          className="inline-flex items-center gap-1.5 rounded-md bg-card px-2 py-0.5 text-[11px] text-muted opacity-0 shadow-card transition hover:text-ink focus:opacity-100 group-hover:opacity-100"
+          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] text-muted opacity-0 transition hover:text-ink focus:opacity-100 group-hover:opacity-100"
         >
           <Icon name={copied ? 'check' : 'copy'} className="h-3.5 w-3.5" />
           {copied ? 'Copied' : 'Copy'}
@@ -360,14 +369,14 @@ function MessageRow({ message, controls = null }) {
     message.answer || message.error || message.screenshot || message.content || message.url
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {(steps.length > 0 || hasLogs) && (
-        <section className="overflow-hidden rounded-2xl border border-line bg-card shadow-card">
+        <section className="overflow-hidden rounded-xl border border-line bg-card">
           {steps.length > 0 && (
             <>
-              <div className="flex items-center gap-2.5 border-b border-line px-5 py-3">
+              <div className="flex items-center gap-2 border-b border-line px-3.5 py-2">
                 <span
-                  className={`flex h-5 w-5 items-center justify-center rounded-full ${
+                  className={`flex h-[18px] w-[18px] items-center justify-center rounded-full ${
                     allDone
                       ? 'bg-success/20 text-success-ink'
                       : message.running
@@ -378,35 +387,35 @@ function MessageRow({ message, controls = null }) {
                   {allDone || message.running ? (
                     <Icon name={allDone ? 'check' : 'play'} className="h-3 w-3" />
                   ) : (
-                    <span className="text-[12px] font-bold">!</span>
+                    <span className="text-[11px] font-bold">!</span>
                   )}
                 </span>
-                <h2 className="text-[15px] font-semibold text-ink">
+                <h2 className="text-[13px] font-medium text-ink">
                   Execution plan ({steps.length} {steps.length === 1 ? 'step' : 'steps'})
                 </h2>
-                <span className="ml-auto font-mono text-[12px] text-muted">
+                <span className="neo-mono ml-auto tabular-nums text-muted">
                   {doneCount}/{steps.length} done
                 </span>
               </div>
-              <ol className="space-y-2 px-5 py-4">
+              <ol className="space-y-1 px-3.5 py-2">
                 {steps.map((label, index) => {
                   const failed = isFailed(label)
                   const done = isDone(index)
                   const active = message.running && index === message.currentIndex
                   return (
-                    <li key={index} className="flex items-start gap-3 text-[15px] leading-5">
-                      <span className="w-5 shrink-0 font-mono text-[13px] text-muted">
+                    <li key={index} className="flex items-start gap-2 text-[13px] leading-[1.55]">
+                      <span className="w-4 shrink-0 text-[12px] font-normal tabular-nums text-muted">
                         {index + 1}.
                       </span>
-                      <span className="flex h-5 w-4 shrink-0 items-center justify-center">
+                      <span className="flex h-5 w-3.5 shrink-0 items-center justify-center">
                         {failed ? (
                           <span className="font-bold text-warning-ink">!</span>
                         ) : done ? (
-                          <Icon name="check" className="h-4 w-4 text-success" />
+                          <Icon name="check" className="h-3.5 w-3.5 text-success" />
                         ) : active ? (
-                          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-action/25 border-t-action" />
+                          <span className="h-3 w-3 animate-spin rounded-full border-2 border-action/25 border-t-action" />
                         ) : (
-                          <span className="h-3 w-3 rounded-full border border-line-strong" />
+                          <span className="h-2.5 w-2.5 rounded-full border border-line-strong" />
                         )}
                       </span>
                       <span
@@ -425,12 +434,12 @@ function MessageRow({ message, controls = null }) {
 
           {hasLogs && (
             <details className={steps.length > 0 ? 'border-t border-line' : ''}>
-              <summary className="px-5 py-3 text-[13px] font-medium text-muted hover:text-ink">
+              <summary className="px-3.5 py-2 text-[12px] font-medium text-muted hover:text-ink">
                 View technical logs
               </summary>
-              <ul className="max-h-56 space-y-1 overflow-y-auto px-5 pb-4 font-mono">
+              <ul className="neo-mono max-h-48 space-y-0.5 overflow-y-auto px-3.5 pb-3">
                 {timeline.map((event, index) => (
-                  <li key={`${event.at}-${index}`} className="flex gap-3 text-[12px] leading-5">
+                  <li key={`${event.at}-${index}`} className="flex gap-2.5 leading-5">
                     <span className="shrink-0 tabular-nums text-muted">
                       {formatTime(event.at)}
                     </span>
@@ -455,25 +464,25 @@ function MessageRow({ message, controls = null }) {
       )}
 
       {message.running && steps.length === 0 && !controls?.approval && (
-        <p className="flex w-fit items-center gap-2.5 rounded-full border border-line bg-card px-3.5 py-1.5 text-[14px] text-muted">
-          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-action/25 border-t-action" />
+        <p className="flex w-fit items-center gap-2 text-[13px] text-muted">
+          <span className="h-3 w-3 animate-spin rounded-full border-2 border-action/25 border-t-action" />
           Running command…
         </p>
       )}
 
       {message.paused && message.running && (
-        <p className="w-fit max-w-full rounded-2xl border border-line bg-card px-3.5 py-1.5 text-[14px] text-muted">
+        <p className="w-fit max-w-full rounded-lg border border-line bg-card px-3 py-1.5 text-[12.5px] text-muted">
           Paused. Neo waits between steps until you resume.
         </p>
       )}
 
       {controls?.approval && (
-        <div className="space-y-3 rounded-2xl border border-warning bg-warning-tint px-5 py-4 shadow-card">
-          <p className="text-[14px] font-semibold text-ink">
+        <div className="space-y-2 rounded-xl border border-warning bg-warning-tint px-3.5 py-3">
+          <p className="text-[13px] font-medium text-ink">
             Confirmation needed: {controls.approval.label || 'sensitive action'}
           </p>
           {controls.approval.action && (
-            <p className="break-all font-mono text-[12px] text-ink">
+            <p className="break-all text-[12px] leading-[1.55] text-ink">
               {JSON.stringify(controls.approval.action)}
             </p>
           )}
@@ -481,14 +490,14 @@ function MessageRow({ message, controls = null }) {
             <button
               type="button"
               onClick={controls.onApprove}
-              className="rounded-lg bg-action px-4 py-2 text-[13px] font-medium text-on-accent transition hover:bg-action-hover"
+              className="neo-btn neo-btn-primary neo-btn-sm"
             >
               Approve
             </button>
             <button
               type="button"
               onClick={controls.onDecline}
-              className="rounded-lg border border-line-strong bg-card px-4 py-2 text-[13px] font-medium text-ink transition hover:bg-selected"
+              className="neo-btn neo-btn-secondary neo-btn-sm"
             >
               Decline
             </button>
@@ -497,19 +506,19 @@ function MessageRow({ message, controls = null }) {
       )}
 
       {hasReply && (
-        <div className="flex gap-4">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-action text-[13px] font-bold text-on-accent">
+        <div className="group/reply flex gap-3">
+          <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-action text-[10.5px] font-bold text-on-accent">
             N
           </div>
-          <div className="min-w-0 flex-1 space-y-4">
+          <div className="min-w-0 flex-1 space-y-2.5">
             {message.answer && (
-              <p className="w-fit max-w-full whitespace-pre-wrap break-words rounded-2xl rounded-tl-sm border border-line bg-card px-4 py-2.5 text-[16px] leading-7 text-ink shadow-card">
+              <p className="whitespace-pre-wrap break-words text-[16px] leading-[1.55] text-ink">
                 {message.answer}
               </p>
             )}
 
             {message.error && (
-              <p className="break-words rounded-xl border border-danger/40 bg-danger-tint px-4 py-3 text-[14px] text-danger shadow-card">
+              <p className="break-words rounded-lg border border-danger/40 bg-danger-tint px-3.5 py-2.5 text-[13px] text-danger">
                 {message.error}
               </p>
             )}
@@ -519,20 +528,20 @@ function MessageRow({ message, controls = null }) {
                 href={message.url}
                 target="_blank"
                 rel="noreferrer"
-                className="flex max-w-xl items-center gap-4 rounded-2xl border border-line bg-card p-3 shadow-card transition hover:border-line-strong"
+                className="flex max-w-lg items-center gap-3 rounded-xl border border-line bg-card p-2 transition hover:border-line-strong"
               >
-                <span className="flex h-14 w-16 shrink-0 items-center justify-center rounded-xl bg-bubble text-warning">
-                  <Icon name="globe" className="h-6 w-6" />
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-muted">
+                  <Icon name="globe" className="h-4 w-4" />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-semibold text-ink">
+                  <span className="block truncate text-[13px] font-medium text-ink">
                     {message.title || message.url}
                   </span>
-                  <span className="block truncate text-[13px] text-muted">
+                  <span className="neo-mono block truncate text-muted">
                     {hostOf(message.url)}
                   </span>
                 </span>
-                <Icon name="external" className="mr-2 h-4 w-4 shrink-0 text-muted" />
+                <Icon name="external" className="mr-1.5 h-3.5 w-3.5 shrink-0 text-muted" />
               </a>
             )}
 
@@ -546,34 +555,49 @@ function MessageRow({ message, controls = null }) {
                 <img
                   src={message.screenshot}
                   alt="Screenshot requested by the command"
-                  className="max-h-[420px] w-auto max-w-full object-contain"
+                  className="max-h-[360px] w-auto max-w-full object-contain"
                 />
               </a>
             )}
 
             {message.content && (!message.acted || !message.answer) && (
-              <div className="rounded-xl border border-line bg-card px-4 py-3">
-                <p className="mb-1 text-[13px] font-semibold text-ink">Page content</p>
-                <p className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-ink">
+              <div className="rounded-xl border border-line bg-card px-3.5 py-2.5">
+                <p className="mb-1 text-[12px] font-medium text-muted">Page content</p>
+                <p className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words text-[13px] leading-[1.55] text-ink">
                   {message.content}
                 </p>
               </div>
             )}
 
             {message.links?.length > 0 && (
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 {message.links.map((link, index) => (
                   <a
                     key={`${link.href}-${index}`}
                     href={link.href}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-card px-3 py-1.5 text-xs text-ink transition hover:border-line-strong"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1 text-[12px] text-ink transition hover:border-line-strong"
                   >
-                    <Icon name="globe" className="h-3.5 w-3.5 shrink-0" />
+                    <Icon name="globe" className="h-3.5 w-3.5 shrink-0 text-muted" />
                     <span className="truncate">{link.text || link.href}</span>
                   </a>
                 ))}
+              </div>
+            )}
+
+            {message.answer && (
+              <div className="flex items-center gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover/reply:opacity-100">
+                <button
+                  type="button"
+                  onClick={copyAnswer}
+                  aria-label="Copy answer"
+                  title="Copy answer"
+                  className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] text-muted transition hover:text-ink"
+                >
+                  <Icon name={answerCopied ? 'check' : 'copy'} className="h-3.5 w-3.5" />
+                  {answerCopied ? 'Copied' : 'Copy'}
+                </button>
               </div>
             )}
           </div>
@@ -685,6 +709,7 @@ export default function App() {
   const [previewError, setPreviewError] = useState('')
   const inputRef = useRef(null)
   const endRef = useRef(null)
+  const searchRef = useRef(null)
   const progressSigRef = useRef('')
   const previewSigRef = useRef('')
   const socketRef = useRef(null)
@@ -696,7 +721,7 @@ export default function App() {
   const previewBrowsingRef = useRef(false)
   const activeRunRef = useRef(null)
   const socketOkRef = useRef(false)
-  const resizeStartRef = useRef({ x: 0, width: 288 })
+  const resizeStartRef = useRef({ x: 0, width: 256 })
   const panelResizeStartRef = useRef({ x: 0, width: 420 })
   const recognitionRef = useRef(null)
   const voiceBaseRef = useRef('')
@@ -706,6 +731,19 @@ export default function App() {
   useEffect(() => {
     activeRunRef.current = activeRun
   }, [activeRun])
+
+  // Command-surface shortcut: Cmd/Ctrl+K opens the chat rail and focuses search.
+  useEffect(() => {
+    function onKeyDown(event) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setSidebarOpen(true)
+        window.setTimeout(() => searchRef.current?.focus(), 60)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   // Persist chat history in this browser.
   useEffect(() => {
@@ -756,12 +794,12 @@ export default function App() {
     document.documentElement.dataset.theme = resolvedTheme
     const themeColor =
       resolvedTheme === 'dark'
-        ? '#111a24'
+        ? '#111216'
         : resolvedTheme === 'moonlit'
           ? '#151924'
           : resolvedTheme === 'washi'
             ? '#efe7d4'
-            : '#f4f6fb'
+            : '#dcdee6'
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute('content', themeColor)
@@ -890,7 +928,7 @@ export default function App() {
       )
     })
 
-    // Live browser preview frames (CDP screencast of the task tab).
+    // Live preview frames (CDP screencast of the task tab).
     socket.on('neo:frame', (frame) => {
       if (!frame?.data || !previewIntentRef.current) return
       // Ignore frames from a tab other than the selected preview tab: after
@@ -908,6 +946,10 @@ export default function App() {
       if (s?.active) previewSeenRef.current = true
       setPreviewLive(previewIntentRef.current && Boolean(s?.active))
     })
+    socket.on('neo:preview:tabs', (payload) => {
+      if (!previewIntentRef.current) return
+      applyPreviewTabs(payload?.tabs)
+    })
 
     return () => {
       socketOkRef.current = false
@@ -916,7 +958,7 @@ export default function App() {
     }
   }, [])
 
-  // Live browser preview: a single CDP screencast of the task tab streams
+  // Live preview: a single CDP screencast of the task tab streams
   // frames over the socket while the preview is on. We subscribe on toggle and
   // unsubscribe on hide/unmount; the server rebinds the stream to whatever task
   // tab is active and never streams the Neo app tab.
@@ -1433,10 +1475,26 @@ export default function App() {
   const [connected, setConnected] = useState(false)
   const [chatQuery, setChatQuery] = useState('')
   const [previewChatId, setPreviewChatId] = useState(null)
-  // Closed until the user clicks Live Panel; opening it is also what starts
+  // Closed until the user clicks Live preview; opening it is also what starts
   // the live page preview.
-  const [panelOpen, setPanelOpen] = useState(false)
+  const [panelOpen, setPanelOpen] = useState(() => {
+    try {
+      return localStorage.getItem('neo.panel.open') === '1'
+    } catch {
+      return false
+    }
+  })
   const [previewTabs, setPreviewTabs] = useState([])
+  const [previewTabsLoaded, setPreviewTabsLoaded] = useState(false)
+
+  // Keep the live preview open across reloads if the user left it open.
+  useEffect(() => {
+    try {
+      localStorage.setItem('neo.panel.open', panelOpen ? '1' : '0')
+    } catch {
+      // Storage unavailable.
+    }
+  }, [panelOpen])
 
   // Must stay below the socket effect, which creates socketRef.current.
   useEffect(() => {
@@ -1477,13 +1535,87 @@ export default function App() {
   const previewSrc = previewChatId === activeChatId ? previewFrame || previewUrl : ''
   // The frame knows which page it shows; timeline URLs only arrive after a step ends.
   const liveUrl = previewSrc && previewPageUrl !== 'about:blank' ? previewPageUrl : ''
-  const pageUrl = liveUrl || currentUrl
+  const selectedPreviewTab = previewTabs.find((tab) => tab.isPreview) || null
+  const selectedTabUrl =
+    selectedPreviewTab && selectedPreviewTab.url !== 'about:blank' ? selectedPreviewTab.url : ''
+  // Once tabs are known, only an open task tab counts as a live page: after the
+  // user closes it, don't fall back to a URL from chat history or keep its frame.
+  const pageUrl = previewTabsLoaded ? liveUrl || selectedTabUrl : liveUrl || currentUrl
   const hasBrowserPage = Boolean(pageUrl)
+
+  // Reflect the open task tabs in the preview. When the previewed tab is gone,
+  // clear its last frame at once; if other tabs remain, show one of them.
+  function applyPreviewTabs(tabs) {
+    const list = Array.isArray(tabs) ? tabs : []
+    setPreviewTabs(list)
+    setPreviewTabsLoaded(true)
+    const selected = list.find((tab) => tab.isPreview) || null
+    const nextUrl = selected?.url || ''
+    const previousUrl = previewSelectedUrlRef.current
+    previewSelectedUrlRef.current = nextUrl
+
+    if (!selected) {
+      previewFrameAtRef.current = 0
+      previewShotSeqRef.current += 1
+      setPreviewFrame('')
+      setPreviewUrl('')
+      setPreviewPageUrl('')
+      setPreviewLive(false)
+      setPreviewError('')
+      return
+    }
+
+    if (previousUrl && nextUrl !== previousUrl) {
+      // Previewed tab closed/switched: drop the old frame now and fetch the
+      // newly selected tab's screenshot as a fallback for throttled streams.
+      previewFrameAtRef.current = 0
+      const seq = ++previewShotSeqRef.current
+      setPreviewFrame('')
+      setPreviewUrl('')
+      setPreviewPageUrl('')
+      setPreviewLive(false)
+      setPreviewError('')
+      fetch(`/api/preview?tab=${selected.index}`)
+        .then((res) => res.json())
+        .then((shot) => {
+          if (!shot?.data || previewShotSeqRef.current !== seq) return
+          setPreviewFrame(`data:image/jpeg;base64,${shot.data}`)
+          setPreviewPageUrl(shot.pageUrl || '')
+          setPreviewError('')
+        })
+        .catch(() => {})
+      return
+    }
+
+    // Screencast frames can stall on background tabs; take a snapshot when
+    // the last frame for this same tab is stale.
+    if (Date.now() - previewFrameAtRef.current > 4000) {
+      const seqAtStart = previewShotSeqRef.current
+      fetch(`/api/preview?tab=${selected.index}`)
+        .then((res) => res.json())
+        .then((shot) => {
+          if (!shot?.data || previewShotSeqRef.current !== seqAtStart) return
+          setPreviewFrame(`data:image/jpeg;base64,${shot.data}`)
+          setPreviewPageUrl(shot.pageUrl || '')
+          setPreviewError('')
+        })
+        .catch(() => {})
+    }
+  }
 
   useEffect(() => {
     if (!panelOpen) {
       setPreviewOn(false)
       setPreviewLive(false)
+      setPreviewTabs([])
+      setPreviewTabsLoaded(false)
+      previewSelectedUrlRef.current = ''
+      previewFrameAtRef.current = 0
+      previewShotSeqRef.current += 1
+      setPreviewFrame('')
+      setPreviewUrl('')
+      setPreviewPageUrl('')
+      setPreviewError('')
       return
     }
     if (browsing) {
@@ -1508,7 +1640,7 @@ export default function App() {
     setPreviewError('')
   }, [panelOpen, browsing, runChatId, activeChatId, hasBrowserPage])
 
-  // Tab switcher for the live panel: refresh the open task tabs while the
+  // Tab switcher for the live preview: refresh the open task tabs while the
   // panel is open, and let the user choose which tab the preview mirrors.
   useEffect(() => {
     if (!panelOpen) return undefined
@@ -1518,24 +1650,7 @@ export default function App() {
         .then((res) => res.json())
         .then((data) => {
           if (cancelled || !Array.isArray(data.tabs)) return
-          setPreviewTabs(data.tabs)
-          const selectedAtPoll = data.tabs.find((tab) => tab.isPreview)
-          previewSelectedUrlRef.current = selectedAtPoll?.url || ''
-          // Screenshot fallback for the selected tab: screencast frames can
-          // stall on background tabs, leaving a stale frame from another tab.
-          const selected = data.tabs.find((tab) => tab.isPreview)
-          if (selected && Date.now() - previewFrameAtRef.current > 4000) {
-            const seqAtStart = previewShotSeqRef.current
-            fetch(`/api/preview?tab=${selected.index}`)
-              .then((res) => res.json())
-              .then((shot) => {
-                if (cancelled || !shot?.data || previewShotSeqRef.current !== seqAtStart) return
-                setPreviewFrame(`data:image/jpeg;base64,${shot.data}`)
-                setPreviewPageUrl(shot.pageUrl || '')
-                setPreviewError('')
-              })
-              .catch(() => {})
-          }
+          applyPreviewTabs(data.tabs)
         })
         .catch(() => {})
     }
@@ -1545,13 +1660,14 @@ export default function App() {
       cancelled = true
       clearInterval(timer)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panelOpen])
 
   async function selectPreviewTab(body) {
-    // Force the screenshot fallback for the newly selected tab right away
-    // instead of showing the previous tab's last screencast frame.
-    previewFrameAtRef.current = 0
+    // Force a fresh screenshot for the newly selected tab right away instead
+    // of showing the previous tab's last screencast frame.
     const seq = ++previewShotSeqRef.current
+    previewFrameAtRef.current = 0
     try {
       const res = await fetch('/api/preview/tab', {
         method: 'POST',
@@ -1559,22 +1675,9 @@ export default function App() {
         body: JSON.stringify(body),
       })
       const data = await res.json()
-      if (Array.isArray(data.tabs)) setPreviewTabs(data.tabs)
-      const chosen = Array.isArray(data.tabs) ? data.tabs.find((tab) => tab.isPreview) : null
-      if (chosen) {
-        previewSelectedUrlRef.current = chosen.url || ''
-        // Clear the old tab's frame now; show the new tab's screenshot as
-        // soon as it arrives instead of leaving a mismatched stale frame.
-        setPreviewFrame('')
-        setPreviewPageUrl('')
-        const shotRes = await fetch(`/api/preview?tab=${chosen.index}`)
-        const shot = await shotRes.json()
-        if (shot?.data && previewShotSeqRef.current === seq) {
-          setPreviewFrame(`data:image/jpeg;base64,${shot.data}`)
-          setPreviewPageUrl(shot.pageUrl || '')
-          setPreviewError('')
-        }
-      }
+      if (previewShotSeqRef.current !== seq) return
+      if (Array.isArray(data.tabs)) applyPreviewTabs(data.tabs)
+      else if (data.error) setPreviewError(data.error)
     } catch {
       // Preview tab switching is best-effort; the stream itself keeps working.
     }
@@ -1588,12 +1691,34 @@ export default function App() {
     .map((name) => ({ name, items: visibleChats.filter((chat) => chatGroup(chat) === name) }))
     .filter((group) => group.items.length > 0)
 
+  // Clicking any blank space in the command bar focuses the prompt, unless the
+  // click landed on a control or one of its popovers.
+  function focusComposerFromBlank(event) {
+    if (event.button !== 0) return
+    if (
+      event.target.closest(
+        'button, a, input, textarea, select, label, summary, [role="listbox"], [role="option"], [data-composer-ignore]'
+      )
+    ) {
+      return
+    }
+    event.preventDefault()
+    const field = inputRef.current
+    if (!field || document.activeElement === field) return
+    field.focus()
+    const end = field.value.length
+    field.setSelectionRange(end, end)
+  }
+
   const composer = (
-    <div className="relative rounded-2xl border border-line-strong bg-card shadow-card transition-colors focus-within:border-action">
+    <div
+      onMouseDown={focusComposerFromBlank}
+      className="relative rounded-2xl border border-line bg-card shadow-card transition-colors focus-within:border-line-strong"
+    >
       <label htmlFor="neo-command" className="sr-only">
         Command
       </label>
-      <div className="px-5 pb-3 pt-4">
+      <div className="px-4 pb-1 pt-3.5">
         <textarea
           id="neo-command"
           ref={inputRef}
@@ -1614,25 +1739,23 @@ export default function App() {
                 : 'Ask anything or describe a browser task…'
           }
           spellCheck={false}
-          className="block w-full resize-none overflow-y-auto bg-transparent text-[16px] leading-6 text-ink placeholder:text-muted"
+          className="block w-full resize-none overflow-y-auto bg-transparent text-[16px] leading-[1.55] text-ink placeholder:text-muted"
         />
       </div>
 
-      <div className="flex items-center justify-between gap-3 px-3 pb-3 pt-1">
-        <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-0.5">
+        <div className="flex min-w-0 items-center gap-0.5">
           <button
             type="button"
             onClick={toggleVoice}
             disabled={Boolean(activeRun)}
             aria-label={listening ? 'Stop voice input' : 'Voice command (experimental)'}
             title={listening ? 'Stop voice input' : 'Voice command (experimental)'}
-            className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg transition-colors disabled:opacity-40 sm:h-9 sm:w-9 ${
-              listening
-                ? 'bg-action text-on-accent'
-                : 'text-muted hover:bg-selected hover:text-ink'
+            className={`neo-btn neo-btn-icon neo-btn-xs shrink-0 ${
+              listening ? 'neo-btn-ghost is-active' : 'neo-btn-ghost'
             }`}
           >
-            <Icon name="mic" className={`h-[18px] w-[18px] ${listening ? 'animate-pulse' : ''}`} />
+            <Icon name="mic" className={`h-4 w-4 ${listening ? 'animate-pulse' : ''}`} />
           </button>
 
           <ModeSelector
@@ -1658,16 +1781,18 @@ export default function App() {
               disabled={Boolean(activeRun)}
               aria-label={`Model: ${aiConfig.model || 'not set'}`}
               title={aiConfig.model}
-              className="inline-flex h-9 max-w-[190px] items-center gap-1 rounded-lg border border-transparent px-2 text-[13px] text-muted transition-colors hover:border-line hover:bg-card hover:text-ink disabled:opacity-40"
+              className="neo-btn neo-btn-ghost neo-btn-xs max-w-[190px] px-2 text-[12px] disabled:opacity-40"
             >
-              <span className="truncate">{aiConfig.model || 'No model'}</span>
+              <span className="block min-w-0 max-w-full truncate py-0.5 leading-4">{aiConfig.model || 'No model'}</span>
+              <Icon name="chevronDown" className="h-3 w-3 shrink-0 opacity-60" />
             </button>
 
             {modelOpen && (
               <>
-                <div className="fixed inset-0 z-10" onClick={() => setModelOpen(false)} />
+                <div className="fixed inset-0 z-10" data-composer-ignore onClick={() => setModelOpen(false)} />
                 <div
                   className="absolute bottom-full z-20 mb-2 flex w-[min(340px,calc(100vw-24px))] flex-col overflow-y-auto rounded-xl border border-line bg-card shadow-card"
+                  data-composer-ignore
                   style={modelMenuPos}
                 >
                   <div
@@ -1687,9 +1812,9 @@ export default function App() {
                       return (
                         <div key={provider.id}>
                           <p
-                            className={`px-2.5 pb-1 pt-2 text-[11px] font-bold uppercase tracking-wider ${
-                              index === 0 ? '' : 'border-t border-line mt-1'
-                            } text-muted`}
+                            className={`neo-section-label px-2.5 pb-1 pt-2 ${
+                              index === 0 ? '' : 'mt-1 border-t border-line'
+                            }`}
                           >
                             {provider.label}
                           </p>
@@ -1706,7 +1831,7 @@ export default function App() {
                                   selected ? 'font-semibold text-ink' : 'text-muted'
                                 }`}
                               >
-                                <span className="min-w-0 flex-1 truncate">{name}</span>
+                                <span className="min-w-0 flex-1 truncate py-0.5">{name}</span>
                                 {selected && (
                                   <Icon name="check" className="h-3.5 w-3.5 shrink-0 text-selected-ink" />
                                 )}
@@ -1728,7 +1853,7 @@ export default function App() {
 
                   {providerDraft && (
                     <div className="border-t border-line px-3.5 pb-3 pt-2.5">
-                      <p className="mb-0.5 text-[11px] font-bold uppercase tracking-wider text-muted">
+                      <p className="neo-section-label mb-0.5">
                         Provider settings
                       </p>
                       <ProviderSettings
@@ -1758,7 +1883,7 @@ export default function App() {
             disabled={stopping}
             aria-label="Stop command"
             title="Stop command"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-sumi text-on-accent transition-colors hover:bg-ink disabled:opacity-50 sm:h-10 sm:w-10"
+            className="neo-btn neo-btn-primary neo-btn-square shrink-0"
           >
             <Icon name="stop" className="h-3.5 w-3.5" />
           </button>
@@ -1768,19 +1893,19 @@ export default function App() {
             onClick={send}
             disabled={!input.trim()}
             aria-label="Send command"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-action text-on-accent transition-colors hover:bg-action-hover disabled:bg-selected disabled:text-muted sm:h-10 sm:w-10"
+            className="neo-btn neo-btn-send shrink-0"
           >
-            <Icon name="arrowUp" className="h-5 w-5" />
+            <Icon name="arrowUp" className="h-[18px] w-[18px]" />
           </button>
         )}
       </div>
-      {voiceNotice && <p className="px-5 pb-3 text-[13px] text-muted">{voiceNotice}</p>}
+      {voiceNotice && <p className="px-4 pb-2.5 text-[12px] text-muted">{voiceNotice}</p>}
     </div>
   )
 
   return (
     <div
-      className={`relative flex h-screen overflow-hidden bg-panel text-ink lg:p-[7px] ${
+      className={`neo-shell relative flex h-screen overflow-hidden bg-panel text-ink ${
         resizing ? 'select-none' : ''
       }`}
     >
@@ -1802,55 +1927,59 @@ export default function App() {
       >
         <div className="neo-sidebar-clip">
           <div className="neo-sidebar-content paper-grain border-r border-line bg-panel">
-            <div className="flex h-[52px] shrink-0 items-center gap-3 border-b border-line px-5">
-              <NeoLogo className="h-8 w-auto shrink-0" />
+            <div className="flex h-12 shrink-0 items-center gap-2 px-3">
+              <NeoLogo className="h-6 w-auto shrink-0" />
               <button
                 type="button"
                 onClick={() => setSidebarOpen(false)}
                 aria-label="Close chat history"
                 title="Close chat history"
-                className="ml-auto rounded-lg p-2 text-muted hover:bg-selected hover:text-ink"
+                className="neo-btn neo-btn-ghost neo-btn-icon neo-btn-xs ml-auto"
               >
-                <Icon name="collapse" className="h-5 w-5" />
+                <Icon name="collapse" className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="space-y-3 px-4 pt-4">
+            <div className="space-y-0.5 px-2 pb-1 pt-1">
               <button
                 type="button"
                 onClick={startNewChat}
-                className="flex h-10 w-full items-center justify-start gap-2.5 rounded-lg px-2.5 text-[14px] font-medium text-ink transition hover:bg-selected"
+                className="neo-btn neo-btn-ghost h-8 w-full justify-start gap-2 rounded-lg px-2 text-[14px] text-ink"
               >
-                <Icon name="plus" className="h-4 w-4" />
-                New Task
+                <Icon name="plus" className="h-4 w-4 shrink-0" />
+                <span className="flex-1 text-left">New Task</span>
               </button>
               <div className="relative">
                 <Icon
                   name="search"
-                  className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                  className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted"
                 />
                 <input
+                  ref={searchRef}
                   type="search"
                   value={chatQuery}
                   onChange={(event) => setChatQuery(event.target.value)}
                   aria-label="Search chats"
                   placeholder="Search chats…"
-                  className="h-9 w-full rounded-lg border border-line bg-card pl-[34px] pr-3 text-[13px] outline-none placeholder:uppercase placeholder:tracking-wide placeholder:text-muted focus:border-action"
+                  className="h-8 w-full rounded-lg border border-transparent bg-transparent pl-7 pr-2 text-[14px] text-ink outline-none transition-colors placeholder:text-muted hover:bg-card/60 focus:border-line focus:bg-card"
                 />
               </div>
             </div>
 
-            <div className="neo-chat-list min-h-0 flex-1 overflow-y-auto pb-4">
+            <hr className="mx-2 border-t border-line" />
+
+            <div className="neo-chat-list min-h-0 flex-1 overflow-y-auto pt-2 pb-3">
               {chatGroups.length === 0 && (
-                <p className="px-2.5 py-5 text-[13px] text-muted">
+                <p className="px-2 py-4 text-[14px] text-muted">
                   {query ? 'No matching chats.' : 'No chats yet.'}
                 </p>
               )}
               {chatGroups.map((group) => (
                 <section key={group.name}>
-                  <h2 className="px-2.5 pb-2 pt-5 text-[11px] font-bold uppercase tracking-wider text-ink">
+                  <h2 className="px-2 pb-1 pt-4 text-[11px] font-semibold tracking-normal text-sidebar-label">
                     {group.name}
-                  </h2>                  <ul className="space-y-1">
+                  </h2>
+                  <ul className="space-y-px">
                     {group.items.map((chat) => {
                       const isActive = chat.id === activeChatId
                       const isRunning = chat.id === activeRun?.chatId
@@ -1858,10 +1987,10 @@ export default function App() {
                         <li
                           key={chat.id}
                           aria-current={isActive ? 'true' : undefined}
-                          className={`group relative flex items-center rounded-lg border transition ${
+                          className={`group relative flex items-center rounded-[7px] transition-colors ${
                             isActive
-                              ? 'border-active-line bg-active'
-                              : 'border-transparent text-ink hover:bg-card'
+                              ? 'bg-card text-ink shadow-[0_1px_2px_rgb(20_23_32/0.06)]'
+                              : 'text-muted hover:bg-card/60 hover:text-ink'
                           }`}
                         >
                           {chat.id === editingId ? (
@@ -1875,29 +2004,29 @@ export default function App() {
                                 if (event.key === 'Enter') commitRename(chat.id)
                                 if (event.key === 'Escape') setEditingId(null)
                               }}
-                              className="w-full rounded-lg bg-card px-[9px] py-2.5 text-[14px] text-ink outline-none"
+                              className="w-full rounded-[7px] bg-transparent px-2 py-1.5 text-[14px] text-ink outline-none"
                             />
                           ) : (
                             <>
                               <button
                                 type="button"
                                 onClick={() => selectChat(chat.id)}
-                                className="flex min-w-0 flex-1 items-center gap-1 py-2.5 pl-[9px] pr-[9px] text-left transition-[padding] group-hover:pr-[5.5rem] focus-within:pr-[5.5rem]"
+                                className="flex min-w-0 flex-1 items-center gap-1 py-[7px] pl-2 pr-2 text-left transition-[padding] group-hover:pr-[4.75rem] focus-within:pr-[4.75rem]"
                               >
-                                <span className={`min-w-0 truncate text-[13.5px] leading-5 ${isActive ? 'font-semibold text-selected-ink' : 'font-normal'}`}>
+                                <span className={`min-w-0 truncate text-[14px] leading-[20px] ${isActive ? 'font-medium text-selected-ink' : 'font-normal'}`}>
                                   {isRunning && (
                                     <Icon name="play" filled className="mr-1 inline h-2.5 w-2.5 align-middle text-action" />
                                   )}
                                   {chat.title}
                                 </span>
                               </button>
-                              <div className="pointer-events-none absolute right-1.5 top-1/2 z-10 flex -translate-y-1/2 items-center rounded-md bg-inherit opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+                              <div className="pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-px rounded-md bg-card/90 px-0.5 opacity-0 backdrop-blur-[2px] transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
                                 <button
                                   type="button"
                                   onClick={() => togglePin(chat.id)}
                                   title={chat.pinned ? 'Unpin chat' : 'Pin chat'}
                                   aria-label={chat.pinned ? 'Unpin chat' : 'Pin chat'}
-                                  className="rounded-md p-1.5 text-muted hover:bg-card hover:text-ink"
+                                  className="rounded p-1 text-muted hover:bg-selected hover:text-ink"
                                 >
                                   <Icon name="pin" filled={Boolean(chat.pinned)} className="h-3.5 w-3.5" />
                                 </button>
@@ -1906,7 +2035,7 @@ export default function App() {
                                   onClick={() => startRename(chat)}
                                   title="Rename chat"
                                   aria-label="Rename chat"
-                                  className="rounded-md p-1.5 text-muted hover:bg-card hover:text-ink"
+                                  className="rounded p-1 text-muted hover:bg-selected hover:text-ink"
                                 >
                                   <Icon name="pencil" className="h-3.5 w-3.5" />
                                 </button>
@@ -1915,7 +2044,7 @@ export default function App() {
                                   onClick={() => requestDeleteChat(chat)}
                                   title="Delete chat"
                                   aria-label="Delete chat"
-                                  className="rounded-md p-1.5 text-muted hover:bg-card hover:text-danger"
+                                  className="rounded p-1 text-muted hover:bg-danger-tint hover:text-danger"
                                 >
                                   <Icon name="trash" className="h-3.5 w-3.5" />
                                 </button>
@@ -1930,12 +2059,12 @@ export default function App() {
               ))}
             </div>
 
-            <div className="border-t border-line px-4 py-3">
+            <div className="space-y-px border-t border-line/80 px-2 py-2">
               <p
                 title="Chat history is saved in this browser."
-                className="flex items-center gap-2.5 px-2.5 py-2 text-[13px] text-muted"
+                className="flex items-center gap-1.5 px-2 pb-1 pt-0.5 text-[11px] text-muted"
               >
-                <Icon name="info" />
+                <Icon name="info" className="h-3 w-3" />
                 Saved locally
               </p>
               <button
@@ -1944,9 +2073,9 @@ export default function App() {
                   if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
                   setHistoryOpen(true)
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[14px] text-ink hover:bg-selected"
+                className="neo-btn neo-btn-ghost h-8 w-full justify-start gap-2 rounded-lg px-2 text-[14px] text-ink"
               >
-                <Icon name="history" />
+                <Icon name="history" className="h-4 w-4" />
                 Task history
               </button>
               <button
@@ -1955,9 +2084,9 @@ export default function App() {
                   if (window.matchMedia('(max-width: 1023px)').matches) setSidebarOpen(false)
                   setSettingsOpen(true)
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[14px] text-ink hover:bg-selected"
+                className="neo-btn neo-btn-ghost h-8 w-full justify-start gap-2 rounded-lg px-2 text-[14px] text-ink"
               >
-                <Icon name="settings" />
+                <Icon name="settings" className="h-4 w-4" />
                 Settings
               </button>
             </div>
@@ -1981,7 +2110,7 @@ export default function App() {
       </aside>
 
       <main className="neo-main relative flex min-w-0 flex-1 flex-col bg-canvas">
-        <header className="paper-grain flex min-h-[52px] shrink-0 items-center gap-3 border-b border-line bg-panel px-4 py-1.5 sm:px-6">
+        <header className="paper-grain flex min-h-[48px] shrink-0 items-center gap-2.5 border-b border-line bg-header px-3 py-1.5 sm:px-5">
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
@@ -1989,32 +2118,32 @@ export default function App() {
             title="Open chat history"
             tabIndex={sidebarOpen ? -1 : 0}
             aria-hidden={sidebarOpen}
-            className={`shrink-0 overflow-hidden rounded-lg text-muted transition-[width,padding,opacity,margin-left] duration-300 ease-out hover:bg-selected hover:text-ink ${
+            className={`neo-btn neo-btn-ghost neo-btn-icon neo-btn-xs shrink-0 overflow-hidden transition-[width,padding,opacity,margin-left] duration-300 ease-out ${
               sidebarOpen
-                ? 'pointer-events-none -ml-3 w-0 p-0 opacity-0'
-                : 'ml-0 w-9 p-2 opacity-100'
+                ? 'pointer-events-none -ml-2 w-0 p-0 opacity-0'
+                : 'ml-0 w-7 opacity-100'
             }`}
           >
-            <Icon name="menu" className="h-5 w-5" />
+            <Icon name="menu" className="h-4 w-4" />
           </button>
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <h1 className="truncate text-[17px] font-semibold">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <h1 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 {activeChat?.title || 'New task'}
               </h1>
             </div>
             {runControls && (
-              <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                 <span
-                  className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 font-mono text-[12px] font-medium ${
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11.5px] font-medium ${
                     runControls.approval
                       ? 'border-warning/60 bg-warning-tint text-warning-ink'
-                      : 'border-line-strong bg-card text-ink'
+                      : 'border-line bg-card text-ink'
                   }`}
                 >
                   <span
                     aria-hidden="true"
-                    className={`h-2 w-2 shrink-0 rounded-full ${
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                       runControls.approval || runControls.paused
                         ? 'bg-warning'
                         : 'animate-pulse bg-action'
@@ -2031,18 +2160,18 @@ export default function App() {
                 <button
                   type="button"
                   onClick={runControls.paused ? runControls.onResume : runControls.onPause}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-card px-2.5 py-1 font-medium hover:bg-selected"
+                  className="neo-btn neo-btn-secondary neo-btn-xs"
                 >
-                  <Icon name={runControls.paused ? 'play' : 'pause'} className="h-3.5 w-3.5" />
+                  <Icon name={runControls.paused ? 'play' : 'pause'} className="h-3 w-3" />
                   {runControls.paused ? 'Resume' : 'Pause'}
                 </button>
                 <button
                   type="button"
                   onClick={runControls.onStop}
                   disabled={stopping}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-line-strong bg-card px-2.5 py-1 font-medium hover:bg-selected disabled:opacity-50"
+                  className="neo-btn neo-btn-secondary neo-btn-xs"
                 >
-                  <Icon name="stop" className="h-3.5 w-3.5" />
+                  <Icon name="stop" className="h-3 w-3" />
                   {stopping ? 'Stopping…' : 'Stop'}
                 </button>
               </div>
@@ -2052,16 +2181,16 @@ export default function App() {
             type="button"
             onClick={() => setPanelOpen((open) => !open)}
             aria-expanded={panelOpen}
-            aria-label="Live Panel"
-            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-line-strong bg-card px-3 text-[14px] font-medium text-ink hover:bg-selected"
+            aria-label="Live preview"
+            className="neo-btn neo-btn-secondary neo-btn-sm shrink-0 px-2.5"
           >
-            <Icon name="panel" />
-            <span className="hidden sm:inline">Live Panel</span>
+            <Icon name="panel" className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Live preview</span>
           </button>
         </header>
 
         {activeRun && activeRun.chatId !== activeChatId && (
-          <div className="flex items-center justify-between gap-3 border-b border-warning/50 bg-warning-tint px-4 py-2.5 text-[13px] text-ink sm:px-6">
+          <div className="flex items-center justify-between gap-3 border-b border-warning/50 bg-warning-tint px-4 py-1.5 text-[12.5px] text-ink sm:px-6">
             <span>
               {serverState?.approval
                 ? 'A task needs your approval.'
@@ -2070,7 +2199,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => selectChat(activeRun.chatId)}
-              className="shrink-0 rounded-md border border-line-strong bg-card px-3 py-1 font-medium hover:bg-selected"
+              className="neo-btn neo-btn-secondary neo-btn-xs shrink-0"
             >
               View task
             </button>
@@ -2080,7 +2209,7 @@ export default function App() {
         {hasMessages ? (
           <div className="chat-scene flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 overflow-y-auto">
-              <div className="mx-auto w-full max-w-[696px] space-y-7 px-4 py-8 sm:px-6">
+              <div className="mx-auto w-full max-w-[740px] space-y-6 px-4 py-6 sm:px-6">
                 {activeChat.messages.map((message) => (
                   <MessageRow
                     key={message.id}
@@ -2091,14 +2220,14 @@ export default function App() {
                 <div ref={endRef} />
               </div>
             </div>
-            <div className="shrink-0 px-4 pb-5 pt-2 sm:px-6">
-              <div className="mx-auto w-full max-w-[648px]">{composer}</div>
+            <div className="shrink-0 px-4 pb-4 pt-1 sm:px-6">
+              <div className="mx-auto w-full max-w-[740px]">{composer}</div>
             </div>
           </div>
         ) : (
           <div className="chat-scene flex flex-1 flex-col items-center justify-center px-4 sm:px-6">
-            <div className="w-full max-w-[648px] translate-y-[7vh]">
-              <h2 className="mb-6 text-center text-2xl font-semibold tracking-tight sm:text-3xl">
+            <div className="w-full max-w-[740px] -translate-y-[3vh]">
+              <h2 className="mb-5 text-center text-[26px] font-semibold tracking-[-0.025em] sm:text-[30px]">
                 What&apos;s on your mind today?
               </h2>
               {composer}
@@ -2126,7 +2255,7 @@ export default function App() {
         providerTesting={providerTesting}
         providerModels={providerModels}
         onResetLayout={() => {
-          setSidebarWidth(288)
+          setSidebarWidth(256)
           setPanelWidth(420)
         }}
       />
@@ -2156,7 +2285,7 @@ export default function App() {
         onClick={() => setPanelOpen(false)}
       />
       <aside
-        aria-label="Live browser"
+        aria-label="Live preview"
         aria-hidden={!panelOpen}
         inert={!panelOpen}
         className={`neo-sidebar-right ${panelOpen ? 'is-open' : ''} ${
@@ -2165,164 +2294,168 @@ export default function App() {
         style={{ '--sidebar-width': `${panelWidth}px` }}
       >
         <div className="neo-sidebar-clip">
-          <div className="neo-sidebar-content paper-grain bg-panel">
-            <div className="flex h-[52px] shrink-0 items-center gap-2.5 border-b border-line px-5">
-              <h2 className="text-[13px] font-bold uppercase tracking-wider">Live browser</h2>
-              <button
-                type="button"
-                onClick={() => setPanelOpen(false)}
-                aria-label="Close live panel"
-                className="ml-auto rounded-lg p-2 text-muted hover:bg-selected hover:text-ink"
-              >
-                <Icon name="x" className="h-5 w-5" />
-              </button>
-            </div>
-
-            {previewTabs.length > 0 && (
-              <div className="flex items-center gap-1.5 border-b border-line px-3 py-2">
+          <div className="neo-sidebar-content bg-canvas p-2">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-panel-raised shadow-card">
+              <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3">
+                <span className="flex h-5 w-5 items-center justify-center rounded-md bg-card text-muted">
+                  <Icon name="globe" className="h-3 w-3" />
+                </span>
+                <h2 className="neo-section-label">
+                  Live preview
+                </h2>
                 <button
                   type="button"
-                  disabled={previewTabs.length < 2}
-                  onClick={() => selectPreviewTab({ delta: -1 })}
-                  aria-label="Previous preview tab"
-                  title="Previous tab"
-                  className="shrink-0 rounded-md p-1.5 text-muted transition hover:bg-selected hover:text-ink disabled:opacity-40"
+                  onClick={() => setPanelOpen(false)}
+                  aria-label="Close live panel"
+                  className="neo-btn neo-btn-ghost neo-btn-icon neo-btn-xs -mr-1 ml-auto"
                 >
-                  <Icon name="arrowLeft" className="h-4 w-4" />
+                  <Icon name="x" className="h-4 w-4" />
                 </button>
-                <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-                  {previewTabs.map((tab) => (
-                    <button
-                      key={tab.index}
-                      type="button"
-                      onClick={() => selectPreviewTab({ index: tab.index })}
-                      aria-pressed={tab.isPreview}
-                      title={tab.title || tab.url}
-                      className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition ${
-                        tab.isPreview
-                          ? 'border-line-strong bg-action text-on-accent'
-                          : 'border-line bg-card text-muted hover:bg-selected hover:text-ink'
-                      }`}
-                    >
-                      <span className="max-w-[120px] truncate">{tab.title || tab.url}</span>
-                      {tab.isTaskPage && (
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-label="Current task tab" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  disabled={previewTabs.length < 2}
-                  onClick={() => selectPreviewTab({ delta: 1 })}
-                  aria-label="Next preview tab"
-                  title="Next tab"
-                  className="shrink-0 rounded-md p-1.5 text-muted transition hover:bg-selected hover:text-ink disabled:opacity-40"
-                >
-                  <Icon name="arrowRight" className="h-4 w-4" />
-                </button>
-                {previewTabs.some((tab) => tab.isPreview && !tab.isTaskPage) && (
-                  <button
-                    type="button"
-                    onClick={() => selectPreviewTab({ follow: true })}
-                    title="Mirror the tab the running task is using"
-                    className="shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold text-muted transition hover:bg-selected hover:text-ink"
-                  >
-                    Follow task
-                  </button>
-                )}
               </div>
-            )}
 
-            <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
-              <div className="overflow-hidden rounded-xl border border-line-strong bg-card shadow-card">
-                <div className="border-b border-line bg-panel p-2">
-                  <p className="truncate rounded-md border border-line bg-card px-3 py-1.5 font-mono text-[12px] text-muted">
-                    {pageUrl ? pageUrl.replace(/^https?:\/\/(www\.)?/, '') : 'No page open'}
-                  </p>
+              {previewTabs.length > 0 && (
+                <div className="border-b border-line px-3 py-2">
+                  <div
+                    role="group"
+                    aria-label="Task tabs"
+                    className="grid grid-cols-[repeat(auto-fit,minmax(84px,1fr))] gap-1"
+                  >
+                    {previewTabs.map((tab) => (
+                      <button
+                        key={tab.index}
+                        type="button"
+                        aria-pressed={tab.isPreview}
+                        onClick={() => selectPreviewTab({ index: tab.index })}
+                        title={tab.title || tab.url}
+                        className={`flex h-7 min-w-0 items-center rounded-lg border px-2 text-left text-[11.5px] transition-colors ${
+                          tab.isPreview
+                            ? 'border-line-strong bg-transparent font-medium text-ink'
+                            : 'border-transparent bg-transparent font-normal text-muted hover:border-line hover:text-ink'
+                        }`}
+                      >
+                        <span className="min-w-0 truncate">{tab.title || tab.url}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {previewTabs.some((tab) => tab.isPreview && !tab.isTaskPage) && (
+                    <button
+                      type="button"
+                      onClick={() => selectPreviewTab({ follow: true })}
+                      title="Mirror the tab the running task is using"
+                      className="neo-btn neo-btn-ghost neo-btn-xs -mb-0.5 -ml-2 mt-1 px-2 text-[11.5px] text-link"
+                    >
+                      <Icon name="arrowRight" className="h-3.5 w-3.5" />
+                      Follow task
+                    </button>
+                  )}
                 </div>
-                {previewSrc ? (
-                  <div className="relative bg-sumi">
-                    <img
-                      src={previewSrc}
-                      alt="Live browser preview"
-                      className="max-h-[420px] w-full object-contain object-top"
-                    />
+              )}
+
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+                <div className="overflow-hidden rounded-xl border border-line-strong bg-card shadow-card">
+                  <div className="flex items-center gap-2 border-b border-line bg-panel-raised px-3 py-1.5">
+                    <Icon name="globe" className="h-3.5 w-3.5 shrink-0 text-muted" />
+                    <p className="neo-mono min-w-0 flex-1 truncate text-muted">
+                      {pageUrl ? pageUrl.replace(/^https?:\/\/(www\.)?/, '') : 'No page open'}
+                    </p>
                     {previewLive && (
-                      <span className="absolute left-2 top-2 rounded-md bg-sumi/85 px-2 py-0.5 text-[11px] font-medium text-on-accent">
+                      <span className="flex shrink-0 items-center gap-1 rounded-full bg-success/15 px-1.5 py-px text-[9.5px] font-medium text-success-ink">
+                        <span className="h-1 w-1 rounded-full bg-success" />
                         Live
                       </span>
                     )}
                   </div>
-                ) : (
-                  <p className="px-5 py-14 text-center text-[13px] leading-5 text-muted">
-                    {previewError ||
-                      (browsing && runChatId === activeChatId
-                        ? 'Connecting live preview…'
-                        : 'The page appears here when Neo uses the browser.')}
-                  </p>
-                )}
-              </div>
+                  {previewSrc ? (
+                    <div className="relative bg-sumi">
+                      <img
+                        src={previewSrc}
+                        alt="Live preview"
+                        className="max-h-[340px] w-full object-contain object-top"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center gap-2.5 px-4 py-9 text-center">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-panel-raised text-muted">
+                        <Icon name="globe" className="h-4 w-4" />
+                      </span>
+                      <p className="text-[12px] leading-5 text-muted">
+                        {previewError ||
+                          (browsing && runChatId === activeChatId
+                            ? 'Connecting live preview…'
+                            : 'The page appears here when Neo uses the browser.')}
+                      </p>
+                    </div>
+                  )}
+                </div>
 
-              {(runControls || pageUrl) && (
-                <section>
-                  <h3 className="mb-2.5 text-[12px] font-bold uppercase tracking-wider text-ink">
-                    Quick controls
-                  </h3>
-                  <div className="flex gap-2.5">
-                    {runControls && (
-                      <button
-                        type="button"
-                        onClick={runControls.paused ? runControls.onResume : runControls.onPause}
-                        className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-line-strong bg-card text-[14px] font-medium hover:bg-selected"
-                      >
-                        <Icon name={runControls.paused ? 'play' : 'pause'} />
-                        {runControls.paused ? 'Resume' : 'Pause'}
-                      </button>
-                    )}
-                    {pageUrl && (
-                      <a
-                        href={pageUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg border border-line-strong bg-card text-[14px] font-medium hover:bg-selected"
-                      >
-                        <Icon name="external" />
-                        Open External
-                      </a>
-                    )}
-                  </div>
-                </section>
-              )}
-
-              {visitedUrls.length > 0 && (
-                <section>
-                  <h3 className="mb-2.5 text-[12px] font-bold uppercase tracking-wider text-ink">
-                    Visited pages ({visitedUrls.length})
-                  </h3>
-                  <ul className="space-y-2">
-                    {visitedUrls.map((url, index) => (
-                      <li key={url}>
+                {(runControls || pageUrl) && (
+                  <section>
+                    <h3 className="neo-section-label mb-1.5">
+                      Quick controls
+                    </h3>
+                    <div className="flex gap-1.5">
+                      {runControls && (
+                        <button
+                          type="button"
+                          onClick={runControls.paused ? runControls.onResume : runControls.onPause}
+                          className="neo-btn neo-btn-secondary neo-btn-sm flex-1"
+                        >
+                          <Icon name={runControls.paused ? 'play' : 'pause'} className="h-3.5 w-3.5" />
+                          {runControls.paused ? 'Resume' : 'Pause'}
+                        </button>
+                      )}
+                      {pageUrl && (
                         <a
-                          href={url}
+                          href={pageUrl}
                           target="_blank"
                           rel="noreferrer"
-                          title={url}
-                          className={`flex items-center rounded-lg border bg-link-tint px-3 py-2.5 font-mono text-[13px] hover:border-line-strong ${
-                            index === 0
-                              ? 'border-action/40 text-link'
-                              : 'border-line text-ink'
-                          }`}
+                          className="neo-btn neo-btn-secondary neo-btn-sm flex-1"
                         >
-                          <span className="truncate">
-                            {url.replace(/^https?:\/\/(www\.)?/, '')}
-                          </span>
+                          <Icon name="external" className="h-3.5 w-3.5" />
+                          Open External
                         </a>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
+                      )}
+                    </div>
+                  </section>
+                )}
+
+                {visitedUrls.length > 0 && (
+                  <section>
+                    <h3 className="neo-section-label mb-1.5 flex items-center gap-1.5">
+                      Visited pages
+                      <span className="rounded-full border border-line bg-card px-1.5 text-[9.5px] font-medium leading-4 tabular-nums">
+                        {visitedUrls.length}
+                      </span>
+                    </h3>
+                    <ul className="space-y-1">
+                      {visitedUrls.map((url, index) => (
+                        <li key={url}>
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={url}
+                            className={`group flex items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] transition-colors ${
+                              index === 0
+                                ? 'bg-link-tint text-link'
+                                : 'text-muted hover:bg-card hover:text-ink'
+                            }`}
+                          >
+                            <Icon name="globe" className="h-3 w-3 shrink-0 opacity-70" />
+                            <span className="neo-mono min-w-0 flex-1 truncate">
+                              {url.replace(/^https?:\/\/(www\.)?/, '')}
+                            </span>
+                            <Icon
+                              name="external"
+                              className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-70"
+                            />
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -2330,7 +2463,7 @@ export default function App() {
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize live browser panel"
+          aria-label="Resize live preview panel"
           aria-valuemin={320}
           aria-valuemax={900}
           aria-valuenow={panelWidth}

@@ -66,17 +66,44 @@ function pushEvent(event) {
 // Frames are throttled and only broadcast while at least one client watches.
 const preview = { viewers: new Set(), startedAt: 0, lastFrameAt: 0 };
 const PREVIEW_FPS_MS = 200; // ~5 fps ceiling, keeps bandwidth + CPU low
+let previewStarting = null;
+
+async function broadcastPreviewTabs() {
+  if (preview.viewers.size === 0) return;
+  try {
+    io.emit('neo:preview:tabs', { tabs: await getPreviewTabs() });
+  } catch {
+    // Tab listing is best-effort; the client also polls as a fallback.
+  }
+}
 
 async function ensurePreviewStream() {
   if (preview.viewers.size === 0) return;
   if (isPreviewActive()) return;
-  const ok = await startPreview((frame) => {
-    const now = Date.now();
-    if (now - preview.lastFrameAt < PREVIEW_FPS_MS) return;
-    preview.lastFrameAt = now;
-    io.emit('neo:frame', frame);
+  if (previewStarting) return previewStarting;
+  previewStarting = (async () => {
+    const ok = await startPreview(
+      (frame) => {
+        const now = Date.now();
+        if (now - preview.lastFrameAt < PREVIEW_FPS_MS) return;
+        preview.lastFrameAt = now;
+        io.emit('neo:frame', frame);
+      },
+      {
+        onPageClosed: () => {
+          // The previewed tab was closed: clear stale frames on viewers now
+          // and move the stream to another open task tab if there is one.
+          preview.lastFrameAt = 0;
+          broadcastPreviewTabs().catch(() => {});
+          ensurePreviewStream().catch(() => {});
+        },
+      }
+    );
+    if (ok) preview.startedAt = Date.now();
+  })().finally(() => {
+    previewStarting = null;
   });
-  if (ok) preview.startedAt = Date.now();
+  return previewStarting;
 }
 
 async function maybeStopPreviewStream() {
@@ -357,7 +384,7 @@ app.get('/api/tasks', (req, res) => {
   res.json(taskManager.snapshot());
 });
 
-// On-demand live browser preview (screenshots happen only when the user
+// On-demand live preview (screenshots happen only when the user
 // asks for the preview, per the product rules).
 // Snapshot fallback (kept for clients that don't use the live socket stream).
 app.get('/api/preview', async (req, res) => {
